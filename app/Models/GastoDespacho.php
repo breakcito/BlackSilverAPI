@@ -19,8 +19,4 @@ class GastoDespacho extends Model
         'created_at',
     ];
 
-    protected $casts = [
-        'monto' => 'decimal:2',
-        'created_at' => 'datetime',
-    ];
 }

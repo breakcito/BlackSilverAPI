@@ -32,15 +32,4 @@ class ProgramacionHorario extends Model
         'sueldo_diario',
     ];
 
-    protected $casts = [
-        'id_empleado' => 'integer',
-        'id_contrato_trabajo' => 'integer',
-        'id_turno_laboral' => 'integer',
-        'por_tiempo_indefinido' => 'boolean',
-        'fecha_inicio' => 'date',
-        'fecha_fin' => 'date',
-        'sueldo_base' => 'decimal:2',
-        'sueldo_real' => 'decimal:2',
-        'sueldo_diario' => 'decimal:2',
-    ];
 }
