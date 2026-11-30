@@ -16,7 +16,4 @@ class Modulo extends Model
         'estado',
     ];
 
-    protected $casts = [
-        'numero_orden'   => 'integer',
-    ];
 }

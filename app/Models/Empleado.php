@@ -33,13 +33,5 @@ class Empleado extends Model
         'estado',
     ];
 
-    protected $casts = [
-        'es_contratista' => 'boolean',
-        'con_contrato' => 'boolean',
-        'fecha_nacimiento' => 'date',
-        'id_contrato_vigente' => 'integer',
-        'id_cargo' => 'integer',
-        'id_mina' => 'integer',
-        'id_empresa' => 'integer',
-    ];
+
 }

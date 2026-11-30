@@ -35,16 +35,4 @@ class FleteDespacho extends Model
         'evidencias',
         'created_at',
     ];
-
-    protected $casts = [
-        'peso_guia' => 'decimal:6',
-        'peso_bruto' => 'decimal:6',
-        'tara' => 'decimal:6',
-        'peso_neto' => 'decimal:6',
-        'largo' => 'decimal:6',
-        'ancho' => 'decimal:6',
-        'alto' => 'decimal:6',
-        'fecha_hora_pesaje' => 'datetime',
-        'created_at' => 'datetime',
-    ];
 }

@@ -20,9 +20,4 @@ class TurnoLaboral extends Model
         'total_horas',
         'estado',
     ];
-
-    protected $casts = [
-        'minutos_tolerancia' => 'integer',
-        'total_horas' => 'decimal:2',
-    ];
 }

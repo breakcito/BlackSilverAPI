@@ -14,19 +14,6 @@ class ActivoFijo extends Model
 
     public $timestamps = false;
 
-    protected $casts = [
-        'especificaciones' => 'array',
-        'total_horas' => 'decimal:2',
-        'total_kilometros' => 'decimal:2',
-        'total_vueltas' => 'decimal:2',
-        'proxima_advertencia_horas' => 'decimal:2',
-        'proxima_advertencia_kilometros' => 'decimal:2',
-        'proxima_advertencia_vueltas' => 'decimal:2',
-        'intervalo_mantenimiento_horas' => 'decimal:2',
-        'intervalo_mantenimiento_kilometros' => 'decimal:2',
-        'intervalo_mantenimiento_vueltas' => 'decimal:2',
-    ];
-
     protected $fillable = [
         'id_producto', // que producto es este activo
         // En que lugar se encuentra, solo una de ellas debe de tener valor

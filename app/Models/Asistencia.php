@@ -24,15 +24,4 @@ class Asistencia extends Model
         'created_at',
     ];
 
-    protected $casts = [
-        'id_empleado' => 'integer',
-        'id_programacion_horario' => 'integer',
-        'fecha_hora_ingreso' => 'datetime',
-        'minutos_tardanza' => 'integer',
-        'fecha_hora_salida' => 'datetime',
-        'total_horas' => 'decimal:2',
-        'jornada_trabajada' => 'decimal:4',
-        'es_manual' => 'boolean',
-        'created_at' => 'datetime',
-    ];
 }

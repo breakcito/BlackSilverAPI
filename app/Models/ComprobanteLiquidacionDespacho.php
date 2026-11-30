@@ -33,20 +33,4 @@ class ComprobanteLiquidacionDespacho extends Model
         'estado',
     ];
 
-    protected $casts = [
-        'con_detraccion' => 'boolean',
-        'porcentaje_detraccion' => 'decimal:6',
-        'porcentaje_igv' => 'decimal:6',
-        'tipo_cambio' => 'decimal:6',
-        'subtotal' => 'decimal:2',
-        'igv' => 'decimal:2',
-        'total' => 'decimal:2',
-        'monto_detraccion' => 'decimal:2',
-        'monto_detraccion_soles' => 'decimal:2',
-        'neto_a_pagar' => 'decimal:2',
-        'avance_detraccion' => 'decimal:2',
-        'avance_neto' => 'decimal:2',
-        'fecha_emision' => 'date',
-        'created_at' => 'datetime',
-    ];
 }

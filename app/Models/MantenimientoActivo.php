@@ -10,10 +10,6 @@ class MantenimientoActivo extends Model
 
     public $timestamps = false;
 
-    protected $casts = [
-        'fecha_hora_mantenimiento' => 'datetime',
-        'created_at' => 'datetime',
-    ];
 
     protected $fillable = [
         'id_activo_fijo', // a que activo se le hizo mantenimiento

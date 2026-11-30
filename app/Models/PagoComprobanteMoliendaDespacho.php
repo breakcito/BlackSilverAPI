@@ -25,10 +25,5 @@ class PagoComprobanteMoliendaDespacho extends Model
         'created_at',
     ];
 
-    protected $casts = [
-        'es_para_detraccion' => 'boolean',
-        'monto_pagado' => 'decimal:2',
-        'fecha_hora_pago' => 'datetime',
-        'created_at' => 'datetime',
-    ];
+
 }

@@ -17,8 +17,4 @@ class TipoMaterial extends Model
         'nombre',
         'created_at'
     ];
-
-    protected $casts = [
-        'created_at' => 'datetime',
-    ];
 }

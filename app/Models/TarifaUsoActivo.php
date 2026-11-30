@@ -23,8 +23,4 @@ class TarifaUsoActivo extends Model
         'created_at'
     ];
 
-    protected $casts = [
-        'precio_unitario' => 'decimal:2',
-        'created_at' => 'datetime',
-    ];
 }

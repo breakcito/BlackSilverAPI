@@ -26,16 +26,4 @@ class Marcaje extends Model
         'created_at',
     ];
 
-    protected $casts = [
-        'id_asistencia' => 'integer',
-        'id_empleado' => 'integer',
-        'id_programacion_horario' => 'integer',
-        'id_empleado_registro' => 'integer',
-        'fecha_hora' => 'datetime',
-        'evidencias' => 'array',
-        'es_manual' => 'boolean',
-        'qr_leido' => 'boolean',
-        'proceso_confirmado' => 'boolean',
-        'created_at' => 'datetime',
-    ];
 }

@@ -21,9 +21,4 @@ class DespachoMineral extends Model
         'estado',
     ];
 
-    protected $casts = [
-        'cantidad_sacos' => 'decimal:6',
-        'fecha_despacho' => 'date',
-        'created_at' => 'datetime',
-    ];
 }

@@ -40,7 +40,5 @@ class Producto extends Model
 
     protected $casts = [
         'costo_promedio_base_log' => 'array',
-        'es_perecible' => 'boolean',
-        'es_auditable' => 'boolean',
     ];
 }

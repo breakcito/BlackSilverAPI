@@ -18,8 +18,5 @@ class Menu extends Model
         'estado',
     ];
 
-    protected $casts = [
-        'es_desplegable' => 'boolean',
-        'numero_orden'   => 'integer',
-    ];
+
 }
