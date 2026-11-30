@@ -21,8 +21,8 @@ use Illuminate\Support\Facades\Log;
  *
  * Dos criterios gobiernan los filtros:
  *
- * 1. Los indicadores de FLUJO (balance, cobros y costo de mantenimiento) se
- *    miden sobre el periodo pedido.
+ * 1. Los indicadores de FLUJO (balance, cobros y compras) se miden sobre el
+ *    periodo pedido.
  * 2. Los indicadores de ESTADO (stock critico, mantenimiento proximo y
  *    pendientes de atencion) son una foto del ahora: no dependen del periodo,
  *    porque un producto sin stock lo esta hoy igual que ayer. Si el filtro
@@ -40,14 +40,13 @@ class DashboardService
      *
      * @param array<string, array{inicio: string, fin: string}> $periodos
      *        Periodo de cada indicador de flujo: `balance`, `cobros` y
-     *        `costo`. Los indicadores de estado no llevan periodo.
+     *        `compras`. Los indicadores de estado no llevan periodo.
      */
     public static function get_indicadores(array $periodos = []): array
     {
         try {
             $periodo_balance = self::periodo($periodos, 'balance');
             $periodo_cobros = self::periodo($periodos, 'cobros');
-            $periodo_costo = self::periodo($periodos, 'costo');
             $periodo_compras = self::periodo($periodos, 'compras');
 
             // Cada bloque se aísla: si un indicador falla, el resto del
@@ -83,19 +82,13 @@ class DashboardService
 
             $pendientes = self::bloque(
                 fn () => self::armar_pendientes(),
-                ['etapas' => [], 'vencidos' => [], 'resumen' => ['total' => 0, 'vencidos' => 0, 'por_tipo' => []]]
-            );
-
-            $costo_mantenimiento = self::bloque(
-                fn () => self::armar_costo_mantenimiento($periodo_costo),
-                ['mantenimientos' => [], 'por_activo' => [], 'resumen' => ['cantidad' => 0, 'costo_mano_obra' => 0, 'costo_otros_gastos' => 0, 'costo_insumos' => 0, 'costo_total' => 0, 'costo_promedio' => 0]]
+                ['etapas' => [], 'items' => [], 'vencidos' => [], 'resumen' => ['total' => 0, 'vencidos' => 0, 'por_tipo' => []]]
             );
 
             $payload = [
                 'periodos' => [
                     'balance' => self::periodo_publico($periodo_balance),
                     'cobros' => self::periodo_publico($periodo_cobros),
-                    'costo' => self::periodo_publico($periodo_costo),
                     'compras' => self::periodo_publico($periodo_compras),
                 ],
                 'stock_critico' => $stock_critico,
@@ -104,13 +97,138 @@ class DashboardService
                 'compras_pendientes' => $compras,
                 'cobros_pendientes' => $cobros,
                 'pendientes_atencion' => $pendientes,
-                'costo_mantenimiento' => $costo_mantenimiento,
             ];
 
             return ApiResponse::success($payload, 'Indicadores del dashboard generados');
         } catch (\Throwable $e) {
             Log::error('Error al generar los indicadores del dashboard: ' . $e->getMessage());
             return ApiResponse::error('Ocurrió un error al generar los indicadores del dashboard.');
+        }
+    }
+
+    /**
+     * Serie mensual del balance: la ventana que ve el grafico de tendencia.
+     *
+     * Usa la MISMA consulta que el balance (BalancesData::get_movimientos),
+     * pero ampliada a la ventana pedida, y agrupa los movimientos por mes.
+     * No hay una segunda fuente de datos ni una segunda SQL: los movimientos
+     * que alimentan la cifra del periodo son los mismos que alimentan la
+     * serie, asi que el grafico y la ficha nunca se contradicen.
+     *
+     * Todos los meses de la ventana aparecen, tengan o no movimiento: un mes
+     * sin actividad vale cero, no falta.
+     *
+     * @param int         $meses Cantidad de meses de la ventana (3 a 24).
+     * @param string|null $fin   Fecha final de la ventana (Y-m-d). Si no se
+     *                          manda, la ventana termina en el mes actual.
+     */
+    public static function get_serie(int $meses = 12, ?string $fin = null): array
+    {
+        try {
+            $meses = max(3, min(24, $meses));
+
+            $fin_periodo = $fin !== null
+                ? Carbon::parse($fin)->startOfDay()
+                : Carbon::now()->endOfMonth()->startOfDay();
+
+            $inicio = $fin_periodo->copy()->startOfMonth()->subMonths($meses - 1);
+
+            $movimientos = BalancesData::get_movimientos(
+                $inicio->toDateString(),
+                $fin_periodo->toDateString()
+            );
+
+            // Un cubo por mes y moneda, con los dos signos de la empresa.
+            // Si aparece una moneda nueva, se agrega sola.
+            $cubos = [];
+            $origenes = [];
+            for ($i = 0; $i < $meses; $i++) {
+                $clave = $inicio->copy()->addMonths($i)->format('Y-m');
+                $cubos[$clave] = [
+                    'Soles' => ['ingresos' => 0.0, 'egresos' => 0.0],
+                    'Dólares' => ['ingresos' => 0.0, 'egresos' => 0.0],
+                ];
+            }
+
+            foreach ($movimientos as $movimiento) {
+                $clave = substr((string) $movimiento['fecha'], 0, 7);
+
+                if (!isset($cubos[$clave])) {
+                    continue;
+                }
+
+                $moneda = (string) $movimiento['moneda'];
+
+                if (!isset($cubos[$clave][$moneda])) {
+                    $cubos[$clave][$moneda] = ['ingresos' => 0.0, 'egresos' => 0.0];
+                }
+
+                $monto = (float) $movimiento['monto'];
+
+                if ($movimiento['tipo'] === TipoBalance::Ingreso->value) {
+                    $cubos[$clave][$moneda]['ingresos'] += $monto;
+                } else {
+                    $cubos[$clave][$moneda]['egresos'] += $monto;
+                }
+
+                // El detalle por origen vive en el tooltip del grafico: sin
+                // esto el usuario ve un total por mes y no puede saber de
+                // donde salio la plata.
+                $clave_origen = $movimiento['origen'] . '|' . $movimiento['ambito'];
+
+                if (!isset($origenes[$clave][$moneda][$clave_origen])) {
+                    $origenes[$clave][$moneda][$clave_origen] = [
+                        'origen' => (string) $movimiento['origen'],
+                        'ambito' => (string) $movimiento['ambito'],
+                        'tipo' => (string) $movimiento['tipo'],
+                        'monto' => 0.0,
+                    ];
+                }
+
+                $origenes[$clave][$moneda][$clave_origen]['monto'] += $monto;
+            }
+
+            $series = [];
+
+            foreach ($cubos as $clave => $monedas) {
+                foreach ($monedas as $moneda => $valores) {
+                    $ingresos = round((float) $valores['ingresos'], 2);
+                    $egresos = round((float) $valores['egresos'], 2);
+
+                    $detalle = [];
+
+                    foreach ($origenes[$clave][$moneda] ?? [] as $origen) {
+                        $detalle[] = [
+                            'origen' => $origen['origen'],
+                            'ambito' => $origen['ambito'],
+                            'tipo' => $origen['tipo'],
+                            'monto' => round((float) $origen['monto'], 2),
+                        ];
+                    }
+
+                    // Del mas grande al mas chico: lo que mas pesa, primero.
+                    usort($detalle, fn (array $a, array $b) => $b['monto'] <=> $a['monto']);
+
+                    $series[] = [
+                        'mes' => $clave,
+                        'moneda' => $moneda,
+                        'ingresos' => $ingresos,
+                        'egresos' => $egresos,
+                        'resultado' => round($ingresos - $egresos, 2),
+                        'origenes' => $detalle,
+                    ];
+                }
+            }
+
+            return ApiResponse::success([
+                'meses' => $meses,
+                'desde' => $inicio->toDateString(),
+                'hasta' => $fin_periodo->toDateString(),
+                'series' => $series,
+            ], 'Serie mensual del balance generada');
+        } catch (\Throwable $e) {
+            Log::error('Error al generar la serie del balance: ' . $e->getMessage());
+            return ApiResponse::error('No se pudo generar la serie de tendencia del balance.');
         }
     }
 
@@ -623,10 +741,15 @@ class DashboardService
 
     /**
      * Indicador 8: pendientes de atencion (embudo logistico).
+     *
+     * Es una foto del ahora: cuenta todo lo que espera accion, sin importar
+     * cuando se pidio. Un item que lleva dos semanas esperando aprobacion
+     * sigue esperando hoy, y por eso tiene que estar en el embudo.
      */
     private static function armar_pendientes(): array
     {
         $etapas = PendientesAtencionData::get_conteo_por_etapa();
+        $items = PendientesAtencionData::get_items_pendientes();
         $vencidos = PendientesAtencionData::get_vencidos();
 
         $total = 0;
@@ -644,70 +767,12 @@ class DashboardService
 
         return [
             'etapas' => $etapas,
+            'items' => $items,
             'vencidos' => $vencidos,
             'resumen' => [
                 'total' => $total,
                 'vencidos' => count($vencidos),
                 'por_tipo' => array_values($por_tipo),
-            ],
-        ];
-    }
-
-    /**
-     * Indicador 9: costo de mantenimiento del periodo y su composicion.
-     */
-    private static function armar_costo_mantenimiento(array $periodo): array
-    {
-        $mantenimientos = MantenimientoData::get_costo_mantenimiento(
-            $periodo['inicio']->toDateString(),
-            $periodo['fin']->toDateString()
-        );
-
-        $costo_mano_obra = 0.0;
-        $costo_otros_gastos = 0.0;
-        $costo_insumos = 0.0;
-
-        $por_activo = [];
-
-        foreach ($mantenimientos as $mantenimiento) {
-            $costo_mano_obra += $mantenimiento['costo_mano_obra'];
-            $costo_otros_gastos += $mantenimiento['costo_otros_gastos'];
-            $costo_insumos += $mantenimiento['costo_insumos'];
-
-            $clave = $mantenimiento['id_activo_fijo'];
-            if (!isset($por_activo[$clave])) {
-                $por_activo[$clave] = [
-                    'id_activo_fijo' => $clave,
-                    'activo_correlativo' => $mantenimiento['activo_correlativo'],
-                    'activo_producto' => $mantenimiento['activo_producto'],
-                    'cantidad' => 0,
-                    'costo_total' => 0.0,
-                ];
-            }
-            $por_activo[$clave]['cantidad']++;
-            $por_activo[$clave]['costo_total'] += $mantenimiento['costo_total'];
-        }
-
-        foreach ($por_activo as $clave => $activo) {
-            $por_activo[$clave]['costo_total'] = round($activo['costo_total'], 2);
-        }
-
-        $por_activo = array_values($por_activo);
-        usort($por_activo, fn (array $a, array $b) => $b['costo_total'] <=> $a['costo_total']);
-
-        $costo_total = $costo_mano_obra + $costo_otros_gastos + $costo_insumos;
-        $cantidad = count($mantenimientos);
-
-        return [
-            'mantenimientos' => $mantenimientos,
-            'por_activo' => $por_activo,
-            'resumen' => [
-                'cantidad' => $cantidad,
-                'costo_mano_obra' => round($costo_mano_obra, 2),
-                'costo_otros_gastos' => round($costo_otros_gastos, 2),
-                'costo_insumos' => round($costo_insumos, 2),
-                'costo_total' => round($costo_total, 2),
-                'costo_promedio' => $cantidad > 0 ? round($costo_total / $cantidad, 2) : 0.0,
             ],
         ];
     }
