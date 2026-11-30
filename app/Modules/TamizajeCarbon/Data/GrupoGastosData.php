@@ -2,6 +2,7 @@
 
 namespace App\Modules\TamizajeCarbon\Data;
 
+use App\Data\OperacionesAgrupadasCarbonData;
 use App\Models\GrupoGastos;
 use App\Shared\Enums\Carbon\TipoOperacionGrupoGastos;
 use Illuminate\Support\Facades\DB;
@@ -28,21 +29,7 @@ class GrupoGastosData
             SELECT
                 id_grupo_gastos,
                 MIN(fecha) AS fecha_inicio
-            FROM (
-                SELECT
-                    id_grupo_gastos,
-                    fecha_hora_zarandeo AS fecha,
-                    CONCAT("Zarandeo #", id) AS etiqueta
-                FROM zarandeo_carbon
-                WHERE id_grupo_gastos IS NOT NULL
-                UNION ALL
-                SELECT
-                    id_grupo_gastos,
-                    fecha_hora_blending AS fecha,
-                    COALESCE(correlativo, CONCAT("Blending #", id)) AS etiqueta
-                FROM blending_carbon
-                WHERE id_grupo_gastos IS NOT NULL
-            ) u
+            FROM (' . OperacionesAgrupadasCarbonData::sql_miembros() . ') u
             GROUP BY id_grupo_gastos
         ';
     }

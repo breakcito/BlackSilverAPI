@@ -2,6 +2,7 @@
 
 namespace App\Modules\TamizajeCarbon\Data;
 
+use App\Data\OperacionesAgrupadasCarbonData;
 use App\Models\GastoProduccionCarbon;
 use App\Shared\Enums\Carbon\TipoOperacionGrupoGastos;
 use Illuminate\Support\Facades\DB;
@@ -162,6 +163,10 @@ class GastoProduccionCarbonData
      *  - el REGISTRO al que pertenece (los zarandeos o blendings del grupo),
      *  - el RUC y la razon social del PROVEEDOR.
      *
+     * El rango de fechas se aplica sobre la FECHA DEL GASTO (cuando ocurrio el
+     * gasto), no sobre la de la operacion: es el mismo criterio que usa el
+     * balance, para que las dos cifras cuadren.
+     *
      * @param ?string $tipo "blending" o "zarandeo". Null = de los dos.
      * @return array<object>
      */
@@ -180,7 +185,7 @@ class GastoProduccionCarbonData
                 g.id AS id_gasto_produccion_carbon,
                 g.id_grupo_gastos,
                 gg.tipo AS origen,
-                COALESCE(gm.registros, CONCAT("Grupo #", gg.id)) AS registro,
+                gm.registro AS registro,
                 gm.fecha_inicio,
                 g.gasto,
                 g.otro_gasto,
@@ -203,22 +208,13 @@ class GastoProduccionCarbonData
                 SELECT
                     id_grupo_gastos,
                     MIN(fecha) AS fecha_inicio,
-                    GROUP_CONCAT(etiqueta ORDER BY etiqueta SEPARATOR ", ") AS registros
-                FROM (
-                    SELECT
-                        id_grupo_gastos,
-                        fecha_hora_zarandeo AS fecha,
-                        CONCAT("Zarandeo #", id) AS etiqueta
-                    FROM zarandeo_carbon
-                    WHERE id_grupo_gastos IS NOT NULL
-                    UNION ALL
-                    SELECT
-                        id_grupo_gastos,
-                        fecha_hora_blending AS fecha,
-                        COALESCE(correlativo, CONCAT("Blending #", id)) AS etiqueta
-                    FROM blending_carbon
-                    WHERE id_grupo_gastos IS NOT NULL
-                ) u
+                    MAX(fecha) AS fecha_fin,
+                    CONCAT(
+                        COUNT(*), " ",
+                        CASE WHEN MAX(tipo) = "blending" THEN "blending" ELSE "zarandeo" END,
+                        CASE WHEN COUNT(*) > 1 THEN "s" ELSE "" END
+                    ) AS registro
+                FROM (' . OperacionesAgrupadasCarbonData::sql_miembros() . ') m
                 GROUP BY id_grupo_gastos
             ) gm ON gm.id_grupo_gastos = gg.id
             WHERE 1 = 1
@@ -241,28 +237,29 @@ class GastoProduccionCarbonData
             $params['tipo'] = $tipo;
         }
 
-        // El rango se aplica sobre la fecha inicio de la operacion agrupada.
+        // El rango se aplica sobre la fecha del GASTO: es el criterio con el
+        // que se imputa el dinero en el balance.
         if ($fecha_inicio !== null) {
-            $sql .= ' AND DATE(gm.fecha_inicio) >= :fecha_inicio';
+            $sql .= ' AND g.fecha >= :fecha_inicio';
             $params['fecha_inicio'] = $fecha_inicio;
         }
 
         if ($fecha_fin !== null) {
-            $sql .= ' AND DATE(gm.fecha_inicio) <= :fecha_fin';
+            $sql .= ' AND g.fecha <= :fecha_fin';
             $params['fecha_fin'] = $fecha_fin;
         }
 
-        // Filtro por mes y ano de la operacion agrupada.
+        // Filtro por mes y ano del GASTO.
         if ($mes !== null && $mes > 0 && $anio !== null && $anio > 0) {
-            $sql .= ' AND MONTH(gm.fecha_inicio) = :mes AND YEAR(gm.fecha_inicio) = :anio';
+            $sql .= ' AND MONTH(g.fecha) = :mes AND YEAR(g.fecha) = :anio';
             $params['mes'] = $mes;
             $params['anio'] = $anio;
         } elseif ($anio !== null && $anio > 0) {
-            $sql .= ' AND YEAR(gm.fecha_inicio) = :anio';
+            $sql .= ' AND YEAR(g.fecha) = :anio';
             $params['anio'] = $anio;
         }
 
-        $sql .= ' ORDER BY gm.fecha_inicio ASC, g.id ASC';
+        $sql .= ' ORDER BY g.fecha ASC, g.id ASC';
 
         return DB::select($sql, $params);
     }

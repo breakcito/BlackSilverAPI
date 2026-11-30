@@ -2,6 +2,7 @@
 
 namespace App\Modules\Balances\Data;
 
+use App\Data\OperacionesAgrupadasCarbonData;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -42,7 +43,9 @@ class BalancesData
             'fecha_fin' => $fecha_fin,
         ]);
 
-        return array_map([self::class, 'normalizar'], $rows);
+        $movimientos = array_map([self::class, 'normalizar'], $rows);
+
+        return self::adjuntar_operaciones_agrupadas($movimientos);
     }
 
     /**
@@ -67,13 +70,87 @@ class BalancesData
             'moneda' => (string) $row->moneda,
             'monto' => (float) $row->monto,
             'tipo_cambio' => (float) $row->tipo_cambio,
+            // Interno: identifica la operacion agrupada del gasto. El front
+            // lo usa para agrupar y contar, no para mostrarlo.
+            'id_grupo_gastos' => $row->id_grupo_gastos !== null
+                ? (int) $row->id_grupo_gastos
+                : null,
+            'operacion_agrupada' => null,
         ];
+    }
+
+    /**
+     * Describe la operacion agrupada de cada gasto de produccion de carbon.
+     *
+     * El gasto cuelga de un grupo que reune N zarandeos o N blendings. Aqui
+     * se resuelve que operacion es (con su lista de operaciones) para que el
+     * balance no muestre una referencia ambigua ni un id del grupo.
+     *
+     * - La referencia pasa a ser "Operacion agrupada · 3 zarandeos (26 nov 2026)".
+     * - El almacen del gasto es el del grupo cuando todas sus operaciones
+     *   son del mismo almacen; si el grupo abarca varios, no hay uno solo.
+     * - Un grupo sin operaciones se dice explicitamente: nunca se muestra un id.
+     *
+     * @param array<int, array<string, mixed>> $movimientos
+     * @return array<int, array<string, mixed>>
+     */
+    private static function adjuntar_operaciones_agrupadas(array $movimientos): array
+    {
+        $idsGrupo = [];
+
+        foreach ($movimientos as $movimiento) {
+            if (
+                $movimiento['origen'] === 'GASTO_PRODUCCION_CARBON'
+                && $movimiento['id_grupo_gastos'] !== null
+            ) {
+                $idsGrupo[(int) $movimiento['id_grupo_gastos']] = true;
+            }
+        }
+
+        $grupos = OperacionesAgrupadasCarbonData::get_operaciones(array_keys($idsGrupo));
+
+        foreach ($movimientos as $i => $movimiento) {
+            if ($movimiento['origen'] !== 'GASTO_PRODUCCION_CARBON') {
+                continue;
+            }
+
+            $idGrupo = $movimiento['id_grupo_gastos'];
+            $grupo = $idGrupo !== null ? ($grupos[(int) $idGrupo] ?? null) : null;
+
+            if ($grupo === null) {
+                $movimientos[$i]['referencia'] = 'Operación agrupada sin operaciones vinculadas';
+                $movimientos[$i]['id_almacen'] = null;
+
+                continue;
+            }
+
+            $movimientos[$i]['referencia'] = OperacionesAgrupadasCarbonData::etiqueta($grupo);
+            $movimientos[$i]['id_almacen'] = $grupo['almacen_id'];
+            $movimientos[$i]['operacion_agrupada'] = [
+                'id' => (int) $grupo['id'],
+                'tipo' => (string) $grupo['tipo'],
+                'miembros' => (int) $grupo['miembros'],
+                'fecha_inicio' => $grupo['fecha_inicio'],
+                'fecha_fin' => $grupo['fecha_fin'],
+                'operaciones' => $grupo['operaciones'],
+            ];
+        }
+
+        return $movimientos;
     }
 
     /**
      * SQL con el UNION ALL de los 13 origenes.
      */
     private static function sql_movimientos(): string
+    {
+        return self::sql_base();
+    }
+
+    /**
+     * SQL con el UNION ALL de los 13 origenes.
+     */
+    private static function sql_base(): string
     {
         return '
         WITH periodo AS (
@@ -110,7 +187,8 @@ class BalancesData
                 NULLIF(lp.costo_por_unidad, 0) / NULLIF(lp.contenido_por_presentacion, 0),
                 0
             ), 2)                                                        AS monto,
-            CAST(1 AS DECIMAL(18,6))                                     AS tipo_cambio
+            CAST(1 AS DECIMAL(18,6))                                     AS tipo_cambio,
+            CAST(NULL AS SIGNED)                                         AS id_grupo_gastos
         FROM requerimiento_almacen_entrega_detalle_consumo c
         CROSS JOIN periodo p
         LEFT JOIN requerimiento_almacen_entrega_detalle entd ON entd.id = c.id_requerimiento_almacen_entrega_detalle
@@ -145,7 +223,8 @@ class BalancesData
             g.id_empleado_registro                                       AS id_empleado,
             CAST("Soles" AS CHAR(16))                                     AS moneda,
             COALESCE(g.monto, 0)                                         AS monto,
-            CAST(1 AS DECIMAL(18,6))                                     AS tipo_cambio
+            CAST(1 AS DECIMAL(18,6))                                     AS tipo_cambio,
+            CAST(NULL AS SIGNED)                                         AS id_grupo_gastos
         FROM gasto_extra g
         CROSS JOIN periodo p
         LEFT JOIN empleado e ON e.id = g.id_empleado_registro
@@ -164,7 +243,7 @@ class BalancesData
             CAST("MINERAL" AS CHAR(16))                                  AS ambito,
             CAST("EGRESO" AS CHAR(16))                                   AS tipo,
             DATE(m.fecha_hora_mantenimiento)                             AS fecha,
-            CAST(CONCAT("Mantenimiento de ", COALESCE(act.correlativo, CONCAT("activo #", m.id_activo_fijo))) AS CHAR(512)) AS descripcion,
+            CAST(CONCAT("Mantenimiento de ", COALESCE(pr.nombre, "maquinaria")) AS CHAR(512)) AS descripcion,
             CAST(act.correlativo AS CHAR(255))                           AS referencia,
             CAST(CONCAT_WS(" | ",
                 NULLIF(m.observacion, ""),
@@ -184,12 +263,14 @@ class BalancesData
                     "$[*]" COLUMNS (costo DECIMAL(18,2) PATH "$.costo")
                 ) AS jt
             ), 0), 2)                                                    AS monto,
-            CAST(1 AS DECIMAL(18,6))                                     AS tipo_cambio
+            CAST(1 AS DECIMAL(18,6))                                     AS tipo_cambio,
+            CAST(NULL AS SIGNED)                                         AS id_grupo_gastos
         FROM mantenimiento_activo m
         CROSS JOIN periodo p
         LEFT JOIN activo_fijo act ON act.id = m.id_activo_fijo
         LEFT JOIN proveedor prv ON prv.id = m.id_proveedor
         LEFT JOIN empleado eje ON eje.id = m.id_empleado_ejecutor
+        LEFT JOIN producto pr on pr.id = act.id_producto
         WHERE m.fecha_hora_mantenimiento >= p.f_ini
           AND m.fecha_hora_mantenimiento <  p.f_fin_excl
 
@@ -203,7 +284,7 @@ class BalancesData
             CAST("EGRESO" AS CHAR(16))                                   AS tipo,
             COALESCE(d.fecha_despacho, DATE(g.created_at))               AS fecha,
             CAST(CONCAT("Gasto de despacho - ", COALESCE(g.tipo_gasto, "Sin tipo")) AS CHAR(512)) AS descripcion,
-            CAST(CONCAT("DSP-", d.id) AS CHAR(255))                      AS referencia,
+            CAST(COALESCE(lm.codigo, CONCAT("Despacho del ", DATE(d.fecha_despacho))) AS CHAR(255)) AS referencia,
             CAST(CONCAT_WS(" | ",
                 NULLIF(g.descripcion, ""),
                 CASE WHEN mol.razon_social IS NOT NULL THEN CONCAT("Molino: ", mol.razon_social) END
@@ -214,10 +295,12 @@ class BalancesData
             g.id_empleado_registro                                       AS id_empleado,
             CAST("Soles" AS CHAR(16))                                     AS moneda,
             COALESCE(g.monto, 0)                                         AS monto,
-            CAST(1 AS DECIMAL(18,6))                                     AS tipo_cambio
+            CAST(1 AS DECIMAL(18,6))                                     AS tipo_cambio,
+            CAST(NULL AS SIGNED)                                         AS id_grupo_gastos
         FROM gasto_despacho g
         CROSS JOIN periodo p
         LEFT JOIN despacho_mineral d ON d.id = g.id_despacho_mineral
+        LEFT JOIN lote_mineral lm ON lm.id = d.id_lote_mineral
         LEFT JOIN molino mol ON mol.id = d.id_molino
         WHERE COALESCE(d.fecha_despacho, DATE(g.created_at)) >= p.f_ini
           AND COALESCE(d.fecha_despacho, DATE(g.created_at)) <  p.f_fin_excl
@@ -232,7 +315,7 @@ class BalancesData
             CAST("EGRESO" AS CHAR(16))                                   AS tipo,
             DATE(cf.fecha_emision)                                       AS fecha,
             CAST(CONCAT("Flete de despacho - ", COALESCE(tm.razon_social, "transportista")) AS CHAR(512)) AS descripcion,
-            CAST(COALESCE(cf.codigo_comprobante, CONCAT("DSP-", cf.id_despacho_mineral)) AS CHAR(255)) AS referencia,
+            CAST(COALESCE(cf.codigo_comprobante, lm.codigo, CONCAT("Despacho del ", DATE(d.fecha_despacho))) AS CHAR(255)) AS referencia,
             CAST(CONCAT_WS(" | ",
                 CASE WHEN cf.toneladas_cobradas IS NOT NULL AND cf.toneladas_cobradas > 0
                      THEN CONCAT(FORMAT(cf.toneladas_cobradas, 2), " TN") END,
@@ -245,11 +328,13 @@ class BalancesData
             CAST(COALESCE(cf.moneda, "Soles") AS CHAR(16))               AS moneda,
             COALESCE(cf.total, 0)                                        AS monto,
             CASE WHEN COALESCE(cf.moneda, "Soles") = "Dólares"
-                 THEN COALESCE(cf.tipo_cambio, 1) ELSE 1 END             AS tipo_cambio
+                 THEN COALESCE(cf.tipo_cambio, 1) ELSE 1 END             AS tipo_cambio,
+            CAST(NULL AS SIGNED)                                         AS id_grupo_gastos
         FROM comprobante_flete_despacho cf
         CROSS JOIN periodo p
         LEFT JOIN transportista_mineral tm ON tm.id = cf.id_transportista_mineral
         LEFT JOIN despacho_mineral d ON d.id = cf.id_despacho_mineral
+        LEFT JOIN lote_mineral lm ON lm.id = d.id_lote_mineral
         LEFT JOIN molino mol ON mol.id = d.id_molino
         WHERE cf.fecha_emision >= p.f_ini
           AND cf.fecha_emision <  p.f_fin_excl
@@ -264,7 +349,7 @@ class BalancesData
             CAST("EGRESO" AS CHAR(16))                                   AS tipo,
             DATE(cm.fecha_emision)                                       AS fecha,
             CAST(CONCAT("Molienda - ", COALESCE(mol.razon_social, "molino")) AS CHAR(512)) AS descripcion,
-            CAST(COALESCE(cm.codigo_comprobante, CONCAT("DSP-", cm.id_despacho_mineral)) AS CHAR(255)) AS referencia,
+            CAST(COALESCE(cm.codigo_comprobante, lm.codigo, CONCAT("Despacho del ", DATE(d.fecha_despacho))) AS CHAR(255)) AS referencia,
             CAST(CONCAT("Molino: ", COALESCE(mol.razon_social, "S/D")) AS CHAR(512)) AS detalle,
             CAST(NULL AS SIGNED)                                         AS id_almacen,
             CAST(NULL AS SIGNED)                                         AS id_cliente,
@@ -272,10 +357,12 @@ class BalancesData
             cm.id_empleado_registro                                      AS id_empleado,
             CAST("Soles" AS CHAR(16))                                     AS moneda,
             COALESCE(cm.total, 0)                                        AS monto,
-            CAST(1 AS DECIMAL(18,6))                                     AS tipo_cambio
+            CAST(1 AS DECIMAL(18,6))                                     AS tipo_cambio,
+            CAST(NULL AS SIGNED)                                         AS id_grupo_gastos
         FROM comprobante_molienda_despacho cm
         CROSS JOIN periodo p
         LEFT JOIN despacho_mineral d ON d.id = cm.id_despacho_mineral
+        LEFT JOIN lote_mineral lm ON lm.id = d.id_lote_mineral
         LEFT JOIN molino mol ON mol.id = d.id_molino
         WHERE cm.fecha_emision >= p.f_ini
           AND cm.fecha_emision <  p.f_fin_excl
@@ -292,7 +379,7 @@ class BalancesData
             CAST("EGRESO" AS CHAR(16))                                   AS tipo,
             DATE(ca.fecha_emision)                                       AS fecha,
             CAST(CONCAT("Analisis de laboratorio - ", COALESCE(an.laboratorios, "laboratorio")) AS CHAR(512)) AS descripcion,
-            CAST(COALESCE(ca.codigo_comprobante, CONCAT("DSP-", ca.id_despacho_mineral)) AS CHAR(255)) AS referencia,
+            CAST(COALESCE(ca.codigo_comprobante, lm.codigo, CONCAT("Despacho del ", DATE(d.fecha_despacho))) AS CHAR(255)) AS referencia,
             CAST(CONCAT_WS(" | ",
                 CASE WHEN an.laboratorios IS NOT NULL THEN CONCAT("Laboratorio: ", an.laboratorios) END,
                 CASE WHEN an.clientes IS NOT NULL THEN CONCAT("Cliente: ", an.clientes) END
@@ -303,7 +390,8 @@ class BalancesData
             ca.id_empleado_registro                                      AS id_empleado,
             CAST("Soles" AS CHAR(16))                                     AS moneda,
             COALESCE(ca.total, 0)                                        AS monto,
-            CAST(1 AS DECIMAL(18,6))                                     AS tipo_cambio
+            CAST(1 AS DECIMAL(18,6))                                     AS tipo_cambio,
+            CAST(NULL AS SIGNED)                                         AS id_grupo_gastos
         FROM comprobante_analisis_despacho ca
         CROSS JOIN periodo p
         LEFT JOIN (
@@ -316,6 +404,8 @@ class BalancesData
             LEFT JOIN cliente cli ON cli.id = an1.id_cliente
             GROUP BY an1.id_comprobante_analisis_despacho
         ) an ON an.id_comprobante = ca.id
+        LEFT JOIN despacho_mineral d ON d.id = ca.id_despacho_mineral
+        LEFT JOIN lote_mineral lm ON lm.id = d.id_lote_mineral
         WHERE ca.fecha_emision >= p.f_ini
           AND ca.fecha_emision <  p.f_fin_excl
 
@@ -330,7 +420,7 @@ class BalancesData
             CAST("MINERAL" AS CHAR(16))                                  AS ambito,
             CAST("INGRESO" AS CHAR(16))                                  AS tipo,
             COALESCE(DATE(cu.fecha_hora_fin_control), DATE(cu.fecha_hora_inicio_control)) AS fecha,
-            CAST(CONCAT("Alquiler de ", COALESCE(act.correlativo, CONCAT("activo #", cu.id_activo_fijo))) AS CHAR(512)) AS descripcion,
+            CAST(CONCAT("Alquiler de ", COALESCE(act.correlativo, pr.nombre, "maquinaria")) AS CHAR(512)) AS descripcion,
             CAST(act.correlativo AS CHAR(255))                           AS referencia,
             CAST(CONCAT_WS(" | ",
                 CASE WHEN cli.razon_social IS NOT NULL THEN CONCAT("Cliente: ", cli.razon_social) END,
@@ -343,10 +433,12 @@ class BalancesData
             CAST(NULL AS SIGNED)                                         AS id_empleado,
             CAST("Soles" AS CHAR(16))                                     AS moneda,
             COALESCE(cu.costo_total, 0)                                  AS monto,
-            CAST(1 AS DECIMAL(18,6))                                     AS tipo_cambio
+            CAST(1 AS DECIMAL(18,6))                                     AS tipo_cambio,
+            CAST(NULL AS SIGNED)                                         AS id_grupo_gastos
         FROM control_uso_activo cu
         CROSS JOIN periodo p
         LEFT JOIN activo_fijo act ON act.id = cu.id_activo_fijo
+        LEFT JOIN producto pr ON pr.id = act.id_producto
         LEFT JOIN cliente cli ON cli.id = cu.id_cliente
         WHERE cu.id_cliente IS NOT NULL
           AND (cu.estado IS NULL OR cu.estado <> "Anulado")
@@ -374,7 +466,8 @@ class BalancesData
             cl.id_empleado_registro                                      AS id_empleado,
             CAST("Dólares" AS CHAR(16))                                  AS moneda,
             COALESCE(cl.total, 0)                                        AS monto,
-            COALESCE(cl.tipo_cambio, 1)                                  AS tipo_cambio
+            COALESCE(cl.tipo_cambio, 1)                                  AS tipo_cambio,
+            CAST(NULL AS SIGNED)                                         AS id_grupo_gastos
         FROM comprobante_liquidacion_despacho cl
         CROSS JOIN periodo p
         LEFT JOIN liquidacion_mineral li ON li.id = cl.id_liquidacion_mineral
@@ -415,7 +508,8 @@ class BalancesData
             t.id_empleado_registro                                       AS id_empleado,
             CAST("Soles" AS CHAR(16))                                     AS moneda,
             ROUND(COALESCE(t.total, 0) - t.anticipo_carga, 2)             AS monto,
-            CAST(1 AS DECIMAL(18,6))                                     AS tipo_cambio
+            CAST(1 AS DECIMAL(18,6))                                     AS tipo_cambio,
+            CAST(NULL AS SIGNED)                                         AS id_grupo_gastos
         FROM (
             SELECT
                 ccc.id,
@@ -493,7 +587,8 @@ class BalancesData
             ccc.id_empleado_registro                                     AS id_empleado,
             CAST("Soles" AS CHAR(16))                                     AS moneda,
             COALESCE(ccc.flete_total, 0)                                 AS monto,
-            CAST(1 AS DECIMAL(18,6))                                     AS tipo_cambio
+            CAST(1 AS DECIMAL(18,6))                                     AS tipo_cambio,
+            CAST(NULL AS SIGNED)                                         AS id_grupo_gastos
         FROM carga_compra_carbon ccc
         CROSS JOIN periodo p
         LEFT JOIN compra_carbon cc ON cc.id = ccc.id_compra_carbon
@@ -506,53 +601,51 @@ class BalancesData
         UNION ALL
 
         -- 12) CARBON / EGRESO - Gastos de produccion de carbon (zarandeo / blending)
-        --     El gasto cuelga de un GRUPO de gastos (que reune varios zarandeos
-        --     o varios blendings): el almacen y la referencia se toman del grupo.
+        --     El gasto cuelga de un GRUPO de gastos, que reune varios zarandeos
+        --     o varios blendings de una misma operacion (se hacen compartiendo
+        --     maquinaria o personal). El gasto es UNO por concepto: no se
+        --     multiplica por la cantidad de operaciones del grupo.
+        --     - La FECHA del movimiento es la del GASTO (cuando ocurrio el
+        --       gasto), no la de la operacion: asi el importe se imputa al
+        --       periodo en que se incurrio.
+        --     - La REFERENCIA y el ALMACEN los arma la capa Data con el
+        --       helper de operaciones agrupadas (ver `normalizar` y
+        --       `adjuntar_operaciones_agrupadas`): la referencia describe la
+        --       operacion agrupada sin mostrar ids.
         SELECT
-            CAST(CONCAT("GASTO_PRODUCCION_CARBON-", gpc.id) AS CHAR(96)) AS id_origen,
-            CAST("GASTO_PRODUCCION_CARBON" AS CHAR(32))                  AS origen,
-            CAST("CARBON" AS CHAR(16))                                   AS ambito,
-            CAST("EGRESO" AS CHAR(16))                                   AS tipo,
-            DATE(gpc.fecha)                                              AS fecha,
-            CAST(CONCAT("Gasto de produccion de carbon - ", COALESCE(gpc.gasto, "Otros")) AS CHAR(512)) AS descripcion,
-            CAST(COALESCE(gm.registros, CONCAT("Grupo #", gpc.id_grupo_gastos)) AS CHAR(255)) AS referencia,
-            CAST(CONCAT_WS(" | ",
-                NULLIF(gpc.otro_gasto, ""),
+            CAST(CONCAT("GASTO_PRODUCCION_CARBON-", gpc.id) AS CHAR(96))          AS id_origen,
+            CAST("GASTO_PRODUCCION_CARBON" AS CHAR(32))                            AS origen,
+            CAST("CARBON" AS CHAR(16))                                             AS ambito,
+            CAST("EGRESO" AS CHAR(16))                                             AS tipo,
+            DATE(gpc.fecha)                                                        AS fecha,
+            CAST(CONCAT(
+                COALESCE(NULLIF(gpc.otro_gasto, ""), gpc.gasto),
+                CASE WHEN COALESCE(gpc.cantidad, 0) <> 0
+                     THEN CONCAT(" · ", FORMAT(gpc.cantidad, 2),
+                         CASE WHEN gpc.gasto IN ("Pala", "Lanza") THEN " h" ELSE "" END)
+                END,
+                CASE WHEN COALESCE(gpc.precio_unitario, 0) <> 0
+                     THEN CONCAT(" × S/ ", FORMAT(gpc.precio_unitario, 2)) END
+            ) AS CHAR(512))                                                        AS descripcion,
+            CAST(NULL AS CHAR(255))                                                AS referencia,
+            CAST(CONCAT_WS(" · ",
+                CASE WHEN prv.razon_social IS NOT NULL
+                     THEN CONCAT("Proveedor: ", prv.razon_social) END,
                 NULLIF(gpc.descripcion, ""),
-                CASE WHEN prv.razon_social IS NOT NULL THEN CONCAT("Proveedor: ", prv.razon_social) END
-            ) AS CHAR(512))                                              AS detalle,
-            COALESCE(gm.id_almacen, 0)                                   AS id_almacen,
-            CAST(NULL AS SIGNED)                                         AS id_cliente,
-            gpc.id_proveedor                                              AS id_proveedor,
-            gpc.id_empleado_registro                                     AS id_empleado,
-            CAST("Soles" AS CHAR(16))                                     AS moneda,
-            COALESCE(gpc.total, 0)                                       AS monto,
-            CAST(1 AS DECIMAL(18,6))                                     AS tipo_cambio
+                CASE WHEN NULLIF(gpc.numero_reporte, "") IS NOT NULL
+                     THEN CONCAT("Reporte: ", gpc.numero_reporte) END
+            ) AS CHAR(512))                                                        AS detalle,
+            CAST(NULL AS SIGNED)                                                   AS id_almacen,
+            CAST(NULL AS SIGNED)                                                   AS id_cliente,
+            gpc.id_proveedor                                                        AS id_proveedor,
+            gpc.id_empleado_registro                                               AS id_empleado,
+            CAST("Soles" AS CHAR(16))                                               AS moneda,
+            COALESCE(gpc.total, 0)                                                 AS monto,
+            CAST(1 AS DECIMAL(18,6))                                               AS tipo_cambio,
+            gpc.id_grupo_gastos                                                    AS id_grupo_gastos
         FROM gasto_produccion_carbon gpc
         CROSS JOIN periodo p
         INNER JOIN grupo_gastos gg ON gg.id = gpc.id_grupo_gastos
-        LEFT JOIN (
-            SELECT
-                id_grupo_gastos,
-                MIN(id_almacen) AS id_almacen,
-                GROUP_CONCAT(etiqueta ORDER BY etiqueta SEPARATOR ", ") AS registros
-            FROM (
-                SELECT
-                    id_grupo_gastos,
-                    id_almacen,
-                    CONCAT("Zarandeo #", id) AS etiqueta
-                FROM zarandeo_carbon
-                WHERE id_grupo_gastos IS NOT NULL
-                UNION ALL
-                SELECT
-                    id_grupo_gastos,
-                    id_almacen,
-                    COALESCE(correlativo, CONCAT("Blending #", id)) AS etiqueta
-                FROM blending_carbon
-                WHERE id_grupo_gastos IS NOT NULL
-            ) u
-            GROUP BY id_grupo_gastos
-        ) gm ON gm.id_grupo_gastos = gpc.id_grupo_gastos
         LEFT JOIN proveedor prv ON prv.id = gpc.id_proveedor
         WHERE gpc.fecha >= p.f_ini
           AND gpc.fecha <  p.f_fin_excl
@@ -584,7 +677,8 @@ class BalancesData
             ap.id_empleado_registro                                       AS id_empleado,
             CAST(COALESCE(NULLIF(cbe.moneda, ""), "Soles") AS CHAR(16))   AS moneda,
             COALESCE(ap.saldo_inicial, 0)                                 AS monto,
-            CAST(1 AS DECIMAL(18,6))                                     AS tipo_cambio
+            CAST(1 AS DECIMAL(18,6))                                     AS tipo_cambio,
+            CAST(NULL AS SIGNED)                                         AS id_grupo_gastos
         FROM anticipo_proveedor ap
         CROSS JOIN periodo p
         LEFT JOIN proveedor prv ON prv.id = ap.id_proveedor
@@ -626,7 +720,8 @@ class BalancesData
             ac.id_empleado_registro                                       AS id_empleado,
             CAST(COALESCE(NULLIF(cbe.moneda, ""), "Soles") AS CHAR(16))   AS moneda,
             COALESCE(ac.saldo_inicial, 0)                                 AS monto,
-            CAST(1 AS DECIMAL(18,6))                                     AS tipo_cambio
+            CAST(1 AS DECIMAL(18,6))                                     AS tipo_cambio,
+            CAST(NULL AS SIGNED)                                         AS id_grupo_gastos
         FROM anticipo_cliente ac
         CROSS JOIN periodo p
         LEFT JOIN cliente cli ON cli.id = ac.id_cliente
@@ -669,7 +764,8 @@ class BalancesData
             t.id_empleado                                                AS id_empleado,
             CAST("Soles" AS CHAR(16))                                     AS moneda,
             t.costo_envio                                                AS monto,
-            CAST(1 AS DECIMAL(18,6))                                     AS tipo_cambio
+            CAST(1 AS DECIMAL(18,6))                                     AS tipo_cambio,
+            CAST(NULL AS SIGNED)                                         AS id_grupo_gastos
         FROM (
             SELECT
                 "prestamo_almacen_reposicion" AS origen_tabla,
@@ -806,7 +902,8 @@ class BalancesData
                 + ROUND(COALESCE(cvc.subtotal, 0) * COALESCE(vc.porcentaje_igv, 0) / 100, 2)
                 - COALESCE(cvc.monto_pagado_anticipos, 0)
             , 2)                                                           AS monto,
-            CAST(1 AS DECIMAL(18,6))                                     AS tipo_cambio
+            CAST(1 AS DECIMAL(18,6))                                     AS tipo_cambio,
+            CAST(NULL AS SIGNED)                                         AS id_grupo_gastos
         FROM comprobante_venta_carbon cvc
         CROSS JOIN periodo p
         LEFT JOIN liquidacion_venta_carbon lvc ON lvc.id = cvc.id_liquidacion_venta_carbon
