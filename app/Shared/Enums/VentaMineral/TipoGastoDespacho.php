@@ -12,6 +12,7 @@ enum TipoGastoDespacho: string
 {
     case Winche = 'Winche';
     case Winchadores = 'Winchadores';
+    case Viaticos = 'Viáticos';
 
     /**
      * Valores permitidos, para usarlos en reglas de validacion.

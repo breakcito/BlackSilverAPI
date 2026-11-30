@@ -244,6 +244,16 @@ class VentaMineralService
             }
         }
 
+        $analisis = VentaMineralAnalisisLiquidacionData::get_analisis($id_despacho_mineral);
+        foreach ($analisis as $item) {
+            if (!empty($item->id_pago_comprobante_analisis_despacho)) {
+                return ApiResponse::error(
+                    'No se puede eliminar el despacho: tiene pagos directos de analisis registrados.',
+                    409
+                );
+            }
+        }
+
         VentaMineralData::eliminar_despacho($id_despacho_mineral);
 
         return ApiResponse::success(null, 'Despacho eliminado correctamente');

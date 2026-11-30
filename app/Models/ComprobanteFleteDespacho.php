@@ -23,6 +23,7 @@ class ComprobanteFleteDespacho extends Model
         'precio_por_tonelada',
         //
         'con_detraccion', // bool
+        'es_autodetraible',
         'porcentaje_detraccion', // 4%
         'porcentaje_igv',
         'subtotal',

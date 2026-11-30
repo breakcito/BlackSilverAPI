@@ -56,6 +56,7 @@ class VentaMineralComprobanteData
         'flete' => '
             c.id_transportista_mineral,
             c.toneladas_cobradas,
+            NULL AS cantidad_toneladas,
             c.moneda,
             c.tipo_cambio,
             c.precio_por_tonelada,
@@ -67,9 +68,10 @@ class VentaMineralComprobanteData
         'molienda' => '
             NULL AS id_transportista_mineral,
             NULL AS toneladas_cobradas,
+            c.cantidad_toneladas,
             NULL AS moneda,
             NULL AS tipo_cambio,
-            NULL AS precio_por_tonelada,
+            c.precio_por_tonelada,
             c.monto_detraccion AS monto_detraccion_soles,
             NULL AS transportista,
             NULL AS id_liquidacion_mineral,
@@ -78,6 +80,7 @@ class VentaMineralComprobanteData
         'analisis' => '
             NULL AS id_transportista_mineral,
             NULL AS toneladas_cobradas,
+            NULL AS cantidad_toneladas,
             NULL AS moneda,
             NULL AS tipo_cambio,
             NULL AS precio_por_tonelada,
@@ -89,6 +92,7 @@ class VentaMineralComprobanteData
         'liquidacion' => '
             NULL AS id_transportista_mineral,
             NULL AS toneladas_cobradas,
+            NULL AS cantidad_toneladas,
             \'Dólares\' AS moneda,
             c.tipo_cambio,
             NULL AS precio_por_tonelada,
@@ -132,6 +136,7 @@ class VentaMineralComprobanteData
             c.codigo_comprobante,
             c.fecha_emision,
             c.con_detraccion,
+            c.es_autodetraible,
             c.porcentaje_detraccion,
             c.porcentaje_igv,
             c.subtotal,
@@ -160,6 +165,7 @@ class VentaMineralComprobanteData
         $row->id_comprobante = (int) $row->id_comprobante;
         $row->id_despacho_mineral = (int) $row->id_despacho_mineral;
         $row->con_detraccion = (int) ($row->con_detraccion ?? 0) === 1;
+        $row->es_autodetraible = (int) ($row->es_autodetraible ?? 0) === 1;
         $row->porcentaje_detraccion = (float) $row->porcentaje_detraccion;
         $row->porcentaje_igv = (float) $row->porcentaje_igv;
         $row->subtotal = (float) $row->subtotal;
@@ -180,6 +186,15 @@ class VentaMineralComprobanteData
             $row->tipo_cambio = (float) ($row->tipo_cambio ?? 0);
             $row->precio_por_tonelada = (float) $row->precio_por_tonelada;
             $row->monto_detraccion_soles = (float) ($row->monto_detraccion_soles ?? 0);
+        }
+
+        if ($tipo === 'molienda') {
+            $row->cantidad_toneladas = $row->cantidad_toneladas !== null
+                ? (float) $row->cantidad_toneladas
+                : null;
+            $row->precio_por_tonelada = $row->precio_por_tonelada !== null
+                ? (float) $row->precio_por_tonelada
+                : null;
         }
 
         if ($tipo === 'liquidacion') {
@@ -271,6 +286,7 @@ class VentaMineralComprobanteData
             'codigo_comprobante' => (string) $d['codigo_comprobante'],
             'fecha_emision' => (string) $d['fecha_emision'],
             'con_detraccion' => !empty($d['con_detraccion']) ? 1 : 0,
+            'es_autodetraible' => !empty($d['es_autodetraible']) ? 1 : 0,
             'porcentaje_detraccion' => (float) $d['porcentaje_detraccion'],
             'porcentaje_igv' => (float) $d['porcentaje_igv'],
             'subtotal' => round((float) $d['subtotal'], 2),
@@ -301,6 +317,7 @@ class VentaMineralComprobanteData
             'codigo_comprobante' => (string) $d['codigo_comprobante'],
             'fecha_emision' => (string) $d['fecha_emision'],
             'con_detraccion' => !empty($d['con_detraccion']) ? 1 : 0,
+            'es_autodetraible' => !empty($d['es_autodetraible']) ? 1 : 0,
             'porcentaje_detraccion' => (float) $d['porcentaje_detraccion'],
             'porcentaje_igv' => (float) $d['porcentaje_igv'],
             'subtotal' => round((float) $d['subtotal'], 2),
@@ -337,6 +354,13 @@ class VentaMineralComprobanteData
                 'tipo_cambio' => round((float) $d['tipo_cambio'], 6),
                 'precio_por_tonelada' => round((float) $d['precio_por_tonelada'], 6),
                 'monto_detraccion_soles' => round((float) $d['monto_detraccion_soles'], 6),
+            ];
+        }
+
+        if ($tipo === 'molienda') {
+            return [
+                'cantidad_toneladas' => round((float) ($d['cantidad_toneladas'] ?? 0), 6),
+                'precio_por_tonelada' => round((float) ($d['precio_por_tonelada'] ?? 0), 6),
             ];
         }
 
@@ -450,7 +474,14 @@ class VentaMineralComprobanteData
             }
 
             $esDetraccion = !empty($d['es_para_detraccion']);
+            $esAutodetraible = (int) ($comprobante->es_autodetraible ?? 0) === 1;
             $montoPagado = round((float) $d['monto_pagado'], 2);
+
+            if ($esAutodetraible && $esDetraccion) {
+                throw new \RuntimeException(
+                    'Este comprobante es autodetraible: se paga el total sin separar detraccion.'
+                );
+            }
 
             $avanceNeto = (float) ($comprobante->avance_neto ?? 0);
             $avanceDetraccion = (float) ($comprobante->avance_detraccion ?? 0);
@@ -461,19 +492,23 @@ class VentaMineralComprobanteData
                 $comprobante->monto_detraccion_soles ?? $comprobante->monto_detraccion
             );
 
-            $pendiente = $esDetraccion
-                ? round($montoDetraccionSoles - $avanceDetraccion, 2)
-                : round((float) $comprobante->neto_a_pagar - $avanceNeto, 2);
-            $pendiente = max(0.0, $pendiente);
+            if ($esAutodetraible) {
+                $pendiente = max(0.0, round((float) $comprobante->total - $avanceNeto, 2));
+            } else {
+                $pendiente = $esDetraccion
+                    ? round($montoDetraccionSoles - $avanceDetraccion, 2)
+                    : round((float) $comprobante->neto_a_pagar - $avanceNeto, 2);
+                $pendiente = max(0.0, $pendiente);
+            }
 
             if (round($montoPagado - $pendiente, 2) > 0.01) {
                 throw new \RuntimeException(
-                    'El monto a pagar supera el saldo pendiente del comprobante (S/ '
+                    'El monto a pagar supera el saldo pendiente del comprobante ('
                     . number_format($pendiente, 2) . ')'
                 );
             }
 
-            $idPago = DB::table(self::TABLA_PAGO[$tipo])->insertGetId([
+            $registroPago = [
                 self::COLUMNA_FK_PAGO[$tipo] => $idComprobante,
                 'id_cuenta_bancaria_empresa' => isset($d['id_cuenta_bancaria_empresa'])
                     && (int) $d['id_cuenta_bancaria_empresa'] > 0
@@ -492,7 +527,13 @@ class VentaMineralComprobanteData
                 'evidencias' => VentaMineralData::encode_json($d['evidencias'] ?? null),
                 'monto_pagado' => $montoPagado,
                 'created_at' => now()->toDateTimeString(),
-            ]);
+            ];
+
+            if ($tipo === 'analisis') {
+                $registroPago['es_pago_directo'] = 0;
+            }
+
+            $idPago = DB::table(self::TABLA_PAGO[$tipo])->insertGetId($registroPago);
 
             if ($esDetraccion) {
                 $avanceDetraccion = round($avanceDetraccion + $montoPagado, 2);
@@ -500,12 +541,19 @@ class VentaMineralComprobanteData
                 $avanceNeto = round($avanceNeto + $montoPagado, 2);
             }
 
-            $estado = EstadoComprobanteDespacho::resolver(
-                netoAPagar: (float) $comprobante->neto_a_pagar,
-                montoDetraccion: $montoDetraccionSoles,
-                netoPagado: $avanceNeto,
-                detraccionPagada: $avanceDetraccion,
-            );
+            $estado = $esAutodetraible
+                ? EstadoComprobanteDespacho::resolver(
+                    netoAPagar: (float) $comprobante->total,
+                    montoDetraccion: 0.0,
+                    netoPagado: $avanceNeto,
+                    detraccionPagada: 0.0,
+                )
+                : EstadoComprobanteDespacho::resolver(
+                    netoAPagar: (float) $comprobante->neto_a_pagar,
+                    montoDetraccion: $montoDetraccionSoles,
+                    netoPagado: $avanceNeto,
+                    detraccionPagada: $avanceDetraccion,
+                );
 
             DB::table($tabla)
                 ->where('id', $idComprobante)

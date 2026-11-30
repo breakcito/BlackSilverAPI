@@ -183,7 +183,6 @@ class VentaMineralGastoFleteService
         VentaMineralGastoFleteData::actualizar_balanza([
             'id_flete_despacho' => $id_flete_despacho,
             'codigo_ticket_balanza' => $payload['codigo_ticket_balanza'] ?? null,
-            'segunda_guia_remitente' => $payload['segunda_guia_remitente'] ?? null,
             'peso_bruto' => (float) ($payload['peso_bruto'] ?? 0),
             'tara' => (float) ($payload['tara'] ?? 0),
             'peso_neto' => self::calcular_peso_neto($payload),
@@ -237,12 +236,10 @@ class VentaMineralGastoFleteService
             'licencia_conductor' => $payload['licencia_conductor'] ?? null,
             'guia_remitente' => $payload['guia_remitente'] ?? null,
             'peso_guia' => (float) ($payload['peso_guia'] ?? 0),
-            // La balanza se registra despues: el flete nace sin ella.
-            'codigo_ticket_balanza' => null,
-            'peso_bruto' => 0,
-            'tara' => 0,
-            'peso_neto' => 0,
-            'fecha_hora_pesaje' => null,
+            'segunda_guia_remitente' => $payload['segunda_guia_remitente'] ?? null,
+            'peso_segunda_guia' => array_key_exists('peso_segunda_guia', $payload) && $payload['peso_segunda_guia'] !== null
+                ? (float) $payload['peso_segunda_guia']
+                : null,
             'largo' => (float) ($payload['largo'] ?? 0),
             'ancho' => (float) ($payload['ancho'] ?? 0),
             'alto' => (float) ($payload['alto'] ?? 0),
@@ -318,6 +315,10 @@ class VentaMineralGastoFleteService
         }
 
         $subtotal = CalculosDespacho::subtotal_flete($toneladas, (float) $comprobante->precio_por_tonelada);
+        $moneda = (string) ($comprobante->moneda ?? 'Soles');
+        $esDolar = $moneda === 'Dólares';
+        $tipoCambio = $esDolar ? (float) ($comprobante->tipo_cambio ?? 1) : 1.0;
+        $esAutodetraible = !empty($comprobante->es_autodetraible);
 
         $importes = CalculosDespacho::calcular_importes(
             subtotal: $subtotal,
@@ -325,6 +326,8 @@ class VentaMineralGastoFleteService
             porcentajeDetraccion: $comprobante->con_detraccion
                 ? (float) $comprobante->porcentaje_detraccion
                 : 0.0,
+            esAutodetraible: $esAutodetraible,
+            detraccionEntera: !$esDolar,
         );
 
         VentaMineralComprobanteData::actualizar_comprobante('flete', [
@@ -332,15 +335,22 @@ class VentaMineralGastoFleteService
             'codigo_comprobante' => (string) $comprobante->codigo_comprobante,
             'fecha_emision' => (string) $comprobante->fecha_emision,
             'con_detraccion' => $comprobante->con_detraccion,
+            'es_autodetraible' => $esAutodetraible,
             'porcentaje_detraccion' => (float) $comprobante->porcentaje_detraccion,
             'porcentaje_igv' => (float) $comprobante->porcentaje_igv,
             'subtotal' => $importes['subtotal'],
             'igv' => $importes['igv'],
             'total' => $importes['total'],
             'monto_detraccion' => $importes['monto_detraccion'],
+            'monto_detraccion_soles' => CalculosDespacho::monto_detraccion_soles(
+                $importes['monto_detraccion'],
+                $tipoCambio
+            ),
             'neto_a_pagar' => $importes['neto_a_pagar'],
             'id_transportista_mineral' => (int) $comprobante->id_transportista_mineral,
             'toneladas_cobradas' => $toneladas,
+            'moneda' => $moneda,
+            'tipo_cambio' => $tipoCambio,
             'precio_por_tonelada' => (float) $comprobante->precio_por_tonelada,
         ]);
     }
@@ -366,7 +376,7 @@ class VentaMineralGastoFleteService
             return 0.0;
         }
 
-        return CalculosDespacho::round2(max(0.0, $pesoBruto - $tara));
+        return CalculosDespacho::round3(max(0.0, $pesoBruto - $tara));
     }
 
     /**

@@ -34,6 +34,14 @@ class VentaMineralComprobanteService
         'liquidacion' => CalculosDespacho::DETRACCION_ESTANDAR_POR_DEFECTO,
     ];
 
+    /** Indicador de autodetraccion por defecto de cada tipo de comprobante. */
+    private const ES_AUTODETRAIBLE_POR_DEFECTO = [
+        'flete' => false,
+        'molienda' => true,
+        'analisis' => true,
+        'liquidacion' => false,
+    ];
+
     /**
      * Registra un comprobante de despacho.
      *
@@ -79,6 +87,7 @@ class VentaMineralComprobanteService
                 'codigo_comprobante' => (string) $payload['codigo_comprobante'],
                 'fecha_emision' => (string) $payload['fecha_emision'],
                 'con_detraccion' => $calculo['con_detraccion'],
+                'es_autodetraible' => $calculo['es_autodetraible'],
                 'porcentaje_detraccion' => $calculo['porcentaje_detraccion'],
                 'porcentaje_igv' => $calculo['porcentaje_igv'],
                 'subtotal' => $calculo['subtotal'],
@@ -149,6 +158,7 @@ class VentaMineralComprobanteService
                 'codigo_comprobante' => (string) $payload['codigo_comprobante'],
                 'fecha_emision' => (string) $payload['fecha_emision'],
                 'con_detraccion' => $comprobante->con_detraccion,
+                'es_autodetraible' => !empty($comprobante->es_autodetraible),
                 'porcentaje_detraccion' => (float) $comprobante->porcentaje_detraccion,
                 'porcentaje_igv' => (float) $comprobante->porcentaje_igv,
                 'subtotal' => (float) $comprobante->subtotal,
@@ -180,6 +190,7 @@ class VentaMineralComprobanteService
                 'codigo_comprobante' => (string) $payload['codigo_comprobante'],
                 'fecha_emision' => (string) $payload['fecha_emision'],
                 'con_detraccion' => $calculo['con_detraccion'],
+                'es_autodetraible' => $calculo['es_autodetraible'],
                 'porcentaje_detraccion' => $calculo['porcentaje_detraccion'],
                 'porcentaje_igv' => $calculo['porcentaje_igv'],
                 'subtotal' => $calculo['subtotal'],
@@ -321,7 +332,7 @@ class VentaMineralComprobanteService
      *
      * @param array<string, mixed> $payload
      * @param int|null $id_comprobante Comprobante que se esta editando.
-     * @return array{error: string|null, subtotal: float, igv: float, total: float, monto_detraccion: float, neto_a_pagar: float, con_detraccion: bool, porcentaje_detraccion: float, porcentaje_igv: float, extras: array<string, mixed>, id_despacho_mineral: int}
+     * @return array{error: string|null, subtotal: float, igv: float, total: float, monto_detraccion: float, neto_a_pagar: float, con_detraccion: bool, es_autodetraible: bool, porcentaje_detraccion: float, porcentaje_igv: float, extras: array<string, mixed>, id_despacho_mineral: int}
      */
     private static function calcular_importes(
         string $tipo,
@@ -330,6 +341,11 @@ class VentaMineralComprobanteService
         ?int $id_comprobante
     ): array {
         $conDetraccion = !empty($payload['con_detraccion']);
+        $esAutodetraible = $conDetraccion
+            ? (array_key_exists('es_autodetraible', $payload)
+                ? (bool) $payload['es_autodetraible']
+                : self::ES_AUTODETRAIBLE_POR_DEFECTO[$tipo])
+            : false;
 
         $porcentajeDetraccion = $conDetraccion
             ? (float) ($payload['porcentaje_detraccion'] ?? self::DETRACCION_POR_DEFECTO[$tipo])
@@ -338,6 +354,9 @@ class VentaMineralComprobanteService
         $porcentajeIgv = (float) ($payload['porcentaje_igv'] ?? CalculosDespacho::IGV_POR_DEFECTO);
         $extras = [];
         $subtotal = 0.0;
+        $totalBruto = 0.0;
+        $desglosarDesdeTotal = false;
+        $esDolar = false;
         $tipoCambio = 1.0;
 
         if ($tipo === 'flete') {
@@ -362,11 +381,10 @@ class VentaMineralComprobanteService
             $precio = (float) ($payload['precio_por_tonelada'] ?? 0);
             $subtotal = CalculosDespacho::subtotal_flete($toneladas, $precio);
 
-            // La moneda del comprobante: en soles el tipo de cambio es 1 y
-            // en dolares es obligatorio (ya validado en validar_cabecera).
             $moneda = Moneda::tryFrom((string) ($payload['moneda'] ?? Moneda::PEN->value))
                 ?? Moneda::PEN;
-            $tipoCambio = $moneda === Moneda::USD
+            $esDolar = $moneda === Moneda::USD;
+            $tipoCambio = $esDolar
                 ? (float) ($payload['tipo_cambio'] ?? 0)
                 : 1.0;
 
@@ -378,8 +396,39 @@ class VentaMineralComprobanteService
                 'precio_por_tonelada' => $precio,
             ];
         } elseif ($tipo === 'molienda') {
-            $subtotal = CalculosDespacho::round2((float) ($payload['monto'] ?? 0));
+            // El monto de la molienda incluye IGV: se desglosa a partir del total.
+            $desglosarDesdeTotal = true;
+
+            $despacho = VentaMineralData::get_despacho($id_despacho_mineral);
+            if ($despacho !== null && trim((string) ($despacho->molino_ruc ?? '')) === CalculosDespacho::RUC_MOLINO_IOLITE && $conDetraccion && !array_key_exists('es_autodetraible', $payload)) {
+                $esAutodetraible = true;
+            }
+
+            $cantidadToneladas = (float) ($payload['cantidad_toneladas'] ?? 0);
+            if ($cantidadToneladas <= 0) {
+                $fletes = VentaMineralGastoFleteData::get_fletes($id_despacho_mineral);
+                $flete = $fletes[0] ?? null;
+                if ($flete !== null) {
+                    $pesoNeto = (float) ($flete->peso_neto ?? 0);
+                    $cantidadToneladas = $pesoNeto > 0 ? $pesoNeto : (float) ($flete->peso_guia ?? 0);
+                }
+            }
+
+            $precioPorTonelada = (float) ($payload['precio_por_tonelada'] ?? 0);
+            if ($precioPorTonelada > 0 && $cantidadToneladas > 0) {
+                $totalBruto = CalculosDespacho::subtotal_flete($cantidadToneladas, $precioPorTonelada);
+            } else {
+                $totalBruto = CalculosDespacho::round2((float) ($payload['monto'] ?? 0));
+            }
+
+            $extras = [
+                'cantidad_toneladas' => $cantidadToneladas,
+                'precio_por_tonelada' => $precioPorTonelada,
+            ];
         } elseif ($tipo === 'analisis') {
+            // El costo de servicio de analisis ya incluye IGV: se desglosa desde el total.
+            $desglosarDesdeTotal = true;
+
             $idsAnalisis = array_map('intval', (array) ($payload['id_analisis'] ?? []));
 
             if (empty($idsAnalisis)) {
@@ -391,9 +440,7 @@ class VentaMineralComprobanteService
                 return self::calculo_vacio($error);
             }
 
-            // El subtotal del comprobante de analisis es la suma del costo de
-            // servicio de los analisis que factura: no se captura a mano.
-            $subtotal = VentaMineralAnalisisLiquidacionData::sumar_costo_analisis($idsAnalisis);
+            $totalBruto = VentaMineralAnalisisLiquidacionData::sumar_costo_analisis($idsAnalisis);
         } else {
             $idLiquidacion = (int) ($payload['id_liquidacion_mineral'] ?? 0);
             $liquidacion = VentaMineralAnalisisLiquidacionData::get_liquidacion($idLiquidacion);
@@ -413,16 +460,13 @@ class VentaMineralComprobanteService
                 return self::calculo_vacio('La liquidacion ya tiene un comprobante registrado');
             }
 
-            // El comprobante COPIA los importes de la liquidacion: nunca
-            // discrepa de la liquidacion que lo respalda.
             $subtotal = CalculosDespacho::round2((float) $liquidacion->subtotal);
             $porcentajeIgv = (float) $liquidacion->porcentaje_igv;
             $porcentajeDetraccion = $conDetraccion
                 ? (float) $liquidacion->porcentaje_detraccion
                 : 0.0;
 
-            // La comprobante de liquidacion es SIEMPRE en dolares: el tipo de
-            // cambio dice a cuanto se cobra la detraccion en soles.
+            $esDolar = true;
             $tipoCambio = (float) ($payload['tipo_cambio'] ?? 1);
             if ($tipoCambio <= 0) {
                 return self::calculo_vacio('Debe indicar el tipo de cambio');
@@ -434,10 +478,22 @@ class VentaMineralComprobanteService
             ];
         }
 
-        $importes = CalculosDespacho::calcular_importes($subtotal, $porcentajeIgv, $porcentajeDetraccion);
+        $importes = $desglosarDesdeTotal
+            ? CalculosDespacho::calcular_importes_desde_total(
+                $totalBruto,
+                $porcentajeIgv,
+                $porcentajeDetraccion,
+                $esAutodetraible,
+                !$esDolar
+            )
+            : CalculosDespacho::calcular_importes(
+                $subtotal,
+                $porcentajeIgv,
+                $porcentajeDetraccion,
+                $esAutodetraible,
+                !$esDolar
+            );
 
-        // La detraccion se cobra en soles: si el comprobante esta en dolares,
-        // se guarda tambien su equivalente en soles.
         if ($tipo === 'flete' || $tipo === 'liquidacion') {
             $extras['monto_detraccion_soles'] = CalculosDespacho::monto_detraccion_soles(
                 $importes['monto_detraccion'],
@@ -453,6 +509,7 @@ class VentaMineralComprobanteService
             'monto_detraccion' => $importes['monto_detraccion'],
             'neto_a_pagar' => $importes['neto_a_pagar'],
             'con_detraccion' => $conDetraccion,
+            'es_autodetraible' => $esAutodetraible,
             'porcentaje_detraccion' => $porcentajeDetraccion,
             'porcentaje_igv' => $porcentajeIgv,
             'extras' => $extras,
@@ -475,6 +532,7 @@ class VentaMineralComprobanteService
             'monto_detraccion' => 0.0,
             'neto_a_pagar' => 0.0,
             'con_detraccion' => false,
+            'es_autodetraible' => false,
             'porcentaje_detraccion' => 0.0,
             'porcentaje_igv' => 0.0,
             'extras' => [],
@@ -562,8 +620,14 @@ class VentaMineralComprobanteService
             }
         }
 
-        if ($tipo === 'molienda' && (float) ($payload['monto'] ?? 0) <= 0) {
-            return 'Debe indicar el monto de la molienda';
+        if ($tipo === 'molienda') {
+            $tienePrecioYToneladas = (float) ($payload['precio_por_tonelada'] ?? 0) > 0
+                && (float) ($payload['cantidad_toneladas'] ?? 0) > 0;
+            $tieneMonto = (float) ($payload['monto'] ?? 0) > 0;
+
+            if (!$tienePrecioYToneladas && !$tieneMonto) {
+                return 'Debe indicar la cantidad de toneladas y el precio por tonelada de la molienda';
+            }
         }
 
         if ($tipo === 'liquidacion' && (float) ($payload['tipo_cambio'] ?? 1) <= 0) {
@@ -655,6 +719,10 @@ class VentaMineralComprobanteService
             if ($comprobanteActual !== null && (int) $comprobanteActual !== (int) ($id_comprobante ?? 0)) {
                 return 'Uno de los analisis ya esta facturado en otro comprobante';
             }
+
+            if (!empty($item->id_pago_comprobante_analisis_despacho)) {
+                return 'Uno de los analisis ya tiene un pago directo registrado';
+            }
         }
 
         return null;
@@ -682,6 +750,13 @@ class VentaMineralComprobanteService
                     (float) $comprobante->monto_detraccion,
                     $tipoCambio
                 ),
+            ];
+        }
+
+        if ($tipo === 'molienda') {
+            return [
+                'cantidad_toneladas' => (float) ($comprobante->cantidad_toneladas ?? 0),
+                'precio_por_tonelada' => (float) ($comprobante->precio_por_tonelada ?? 0),
             ];
         }
 

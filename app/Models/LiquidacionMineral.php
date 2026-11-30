@@ -16,25 +16,22 @@ class LiquidacionMineral extends Model
         'id_empleado_registro',
         //
         'codigo_liquidacion',
-        'elemento_quimico', // enum: Oro | Plata | Cobre | Zinc | Arsenico | Hierro | Plomo
         'fecha_liquidacion',
-        //
-        'peso_humedo',
-        'tara',
-        'porcentaje_humedad',
-        'peso_seco',
-        'merma',
-        'peso_neto',
-        //
-        'ley_elemento', // en oz
-        'porcentaje_recuperacion',
-        'total_deducciones',
-        //
-        'valor_por_tonelada',
-        //
+        'fecha_fijacion', // fecha en la que se fija el precio del valor internacional
         'porcentaje_igv',
         'porcentaje_detraccion',
-        'subtotal',
+        //
+        'peso_humedo', // se saca del peso neto del ticket de balanza
+        'porcentaje_humedad',
+        'peso_seco', // se calcula segun el peso humedo y el porcentaje en humedad
+        'merma', // en porcentaje
+        'peso_seco_neto', // se calcula segun el peso seco y el porcentaje de la merma
+        //
+        'total_pagables', // suma de pagables
+        'total_deducciones',
+        'valor_por_tonelada', // total pagables - total de deducciones
+        //
+        'subtotal', // valor por tonelada * peso_seco_neto
         'igv',
         'total',
         'detraccion',

@@ -157,10 +157,12 @@ class VentaMineralComprobanteController extends Controller
             'codigo_comprobante'     => 'required|string|max:100',
             'fecha_emision'          => 'required|date',
             'con_detraccion'         => 'nullable|boolean',
+            'es_autodetraible'       => 'nullable|boolean',
             'porcentaje_detraccion'  => 'nullable|numeric|min:0|max:100',
             'porcentaje_igv'         => 'nullable|numeric|min:0|max:100',
             'id_transportista_mineral' => 'nullable|integer',
             'toneladas_cobradas'     => 'nullable|numeric|min:0',
+            'cantidad_toneladas'     => 'nullable|numeric|min:0',
             'moneda'                 => 'nullable|string|max:10',
             'tipo_cambio'            => 'nullable|numeric|min:0',
             'precio_por_tonelada'    => 'nullable|numeric|min:0',
@@ -200,10 +202,12 @@ class VentaMineralComprobanteController extends Controller
             'codigo_comprobante'     => 'required|string|max:100',
             'fecha_emision'          => 'required|date',
             'con_detraccion'         => 'nullable|boolean',
+            'es_autodetraible'       => 'nullable|boolean',
             'porcentaje_detraccion'  => 'nullable|numeric|min:0|max:100',
             'porcentaje_igv'         => 'nullable|numeric|min:0|max:100',
             'id_transportista_mineral' => 'nullable|integer',
             'toneladas_cobradas'     => 'nullable|numeric|min:0',
+            'cantidad_toneladas'     => 'nullable|numeric|min:0',
             'moneda'                 => 'nullable|string|max:10',
             'tipo_cambio'            => 'nullable|numeric|min:0',
             'precio_por_tonelada'    => 'nullable|numeric|min:0',
@@ -306,12 +310,20 @@ class VentaMineralComprobanteController extends Controller
             'id_analisis'           => (array) ($request->input('id_analisis') ?? []),
         ];
 
+        if ($request->has('es_autodetraible')) {
+            $payload['es_autodetraible'] = $request->boolean('es_autodetraible');
+        }
+
         if ($request->has('id_transportista_mineral')) {
             $payload['id_transportista_mineral'] = (int) $request->input('id_transportista_mineral');
         }
 
         if ($request->has('toneladas_cobradas')) {
             $payload['toneladas_cobradas'] = (float) $request->input('toneladas_cobradas');
+        }
+
+        if ($request->has('cantidad_toneladas')) {
+            $payload['cantidad_toneladas'] = (float) $request->input('cantidad_toneladas');
         }
 
         if ($request->has('moneda')) {

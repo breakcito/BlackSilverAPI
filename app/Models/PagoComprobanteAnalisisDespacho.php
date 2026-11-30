@@ -18,6 +18,7 @@ class PagoComprobanteAnalisisDespacho extends Model
         'numero_operacion', // Obligatorio si es transferencia o deposito
         'fecha_hora_pago',
         'es_para_detraccion',
+        'es_pago_directo',
         'observacion',
         'evidencias',
         'monto_pagado',

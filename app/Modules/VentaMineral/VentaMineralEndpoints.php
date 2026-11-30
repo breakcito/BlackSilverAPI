@@ -49,6 +49,7 @@ Route::middleware('auth.jwt.custom')->group(function () {
             Route::post('/despachos/{id}/analisis', 'registrar_analisis');
             Route::put('/analisis/{id}', 'actualizar_analisis');
             Route::delete('/analisis/{id}', 'eliminar_analisis');
+            Route::post('/despachos/{id}/analisis/pago-directo', 'registrar_pago_directo_analisis');
 
             Route::post('/despachos/{id}/liquidaciones', 'registrar_liquidacion');
             Route::put('/liquidaciones/{id}', 'actualizar_liquidacion');

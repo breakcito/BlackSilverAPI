@@ -411,6 +411,48 @@ class BalancesData
 
         UNION ALL
 
+        -- 7b) MINERAL / EGRESO - Analisis de laboratorio (pago directo sin comprobante)
+        SELECT
+            CAST(CONCAT("ANALISIS_DESPACHO_DIRECTO-", pa.id) AS CHAR(96)) AS id_origen,
+            CAST("ANALISIS_DESPACHO" AS CHAR(32))                         AS origen,
+            CAST("MINERAL" AS CHAR(16))                                   AS ambito,
+            CAST("EGRESO" AS CHAR(16))                                    AS tipo,
+            DATE(pa.fecha_hora_pago)                                      AS fecha,
+            CAST(CONCAT("Analisis de laboratorio (pago directo) - ", COALESCE(an.laboratorios, "laboratorio")) AS CHAR(512)) AS descripcion,
+            CAST(COALESCE(NULLIF(pa.numero_operacion, ""), lm.codigo, CONCAT("Despacho del ", DATE(d.fecha_despacho))) AS CHAR(255)) AS referencia,
+            CAST(CONCAT_WS(" | ",
+                CASE WHEN an.laboratorios IS NOT NULL THEN CONCAT("Laboratorio: ", an.laboratorios) END,
+                CASE WHEN pa.medio_pago IS NOT NULL THEN CONCAT("Medio de pago: ", pa.medio_pago) END,
+                NULLIF(pa.observacion, "")
+            ) AS CHAR(512))                                               AS detalle,
+            CAST(NULL AS SIGNED)                                          AS id_almacen,
+            CAST(NULL AS SIGNED)                                          AS id_cliente,
+            CAST(NULL AS SIGNED)                                          AS id_proveedor,
+            pa.id_empleado_registro                                       AS id_empleado,
+            CAST("Soles" AS CHAR(16))                                     AS moneda,
+            COALESCE(pa.monto_pagado, 0)                                  AS monto,
+            CAST(1 AS DECIMAL(18,6))                                      AS tipo_cambio,
+            CAST(NULL AS SIGNED)                                          AS id_grupo_gastos
+        FROM pago_comprobante_analisis_despacho pa
+        CROSS JOIN periodo p
+        LEFT JOIN (
+            SELECT
+                an1.id_pago_comprobante_analisis_despacho AS id_pago,
+                MIN(an1.id_despacho_mineral) AS id_despacho_mineral,
+                GROUP_CONCAT(DISTINCT lab.razon_social SEPARATOR ", ") AS laboratorios
+            FROM analisis_laboratorio an1
+            LEFT JOIN laboratorio lab ON lab.id = an1.id_laboratorio
+            WHERE an1.id_pago_comprobante_analisis_despacho IS NOT NULL
+            GROUP BY an1.id_pago_comprobante_analisis_despacho
+        ) an ON an.id_pago = pa.id
+        LEFT JOIN despacho_mineral d ON d.id = an.id_despacho_mineral
+        LEFT JOIN lote_mineral lm ON lm.id = d.id_lote_mineral
+        WHERE IFNULL(pa.es_pago_directo, 0) = 1
+          AND pa.fecha_hora_pago >= p.f_ini
+          AND pa.fecha_hora_pago <  p.f_fin_excl
+
+        UNION ALL
+
         -- 8) MINERAL / INGRESO - Alquiler de maquinaria a terceros
         --    Solo cuando el control de uso tiene cliente asignado.
         --    La fecha es el fin del control (cuando se termino el servicio).

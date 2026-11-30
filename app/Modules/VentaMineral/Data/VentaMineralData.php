@@ -44,6 +44,7 @@ class VentaMineralData
             CONCAT(ctr.nombre, " ", COALESCE(ctr.apellido, "")) AS contratista,
 
             mol.razon_social AS molino,
+            mol.ruc AS molino_ruc,
 
             CONCAT(emp.nombre, " ", COALESCE(emp.apellido, "")) AS empleado_registro,
 
@@ -419,6 +420,15 @@ class VentaMineralData
                 ->whereIn('id', $idsComprobantesAnalisis)->delete();
             DB::table('comprobante_liquidacion_despacho')
                 ->whereIn('id', $idsComprobantesLiquidacion)->delete();
+
+            $idsLiquidaciones = DB::table('liquidacion_mineral')
+                ->where('id_despacho_mineral', $id_despacho_mineral)
+                ->pluck('id')->all();
+            if (!empty($idsLiquidaciones)) {
+                DB::table('detalle_liquidacion_mineral')
+                    ->whereIn('id_liquidacion_mineral', $idsLiquidaciones)
+                    ->delete();
+            }
 
             DB::table('analisis_laboratorio')
                 ->where('id_despacho_mineral', $id_despacho_mineral)

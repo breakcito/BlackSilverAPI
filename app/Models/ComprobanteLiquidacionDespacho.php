@@ -18,6 +18,7 @@ class ComprobanteLiquidacionDespacho extends Model
         'fecha_emision',
         'tipo_cambio', // 1 por defecto: el comprobante es en dolares
         'con_detraccion', // bool
+        'es_autodetraible',
         'porcentaje_detraccion', // 12%
         'porcentaje_igv',
         'subtotal',

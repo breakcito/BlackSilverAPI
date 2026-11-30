@@ -3,6 +3,7 @@
 namespace App\Modules\VentaMineral\Data;
 
 use App\Models\AnalisisLaboratorio;
+use App\Models\DetalleLiquidacionMineral;
 use App\Models\LiquidacionMineral;
 use App\Shared\Enums\VentaMineral\EstadoLiquidacionMineral;
 use Illuminate\Support\Facades\DB;
@@ -25,6 +26,7 @@ class VentaMineralAnalisisLiquidacionData
             a.id_lote_mineral,
             a.id_despacho_mineral,
             a.id_comprobante_analisis_despacho,
+            a.id_pago_comprobante_analisis_despacho,
             a.id_laboratorio,
             a.id_cliente,
             a.id_empleado_registro,
@@ -46,11 +48,17 @@ class VentaMineralAnalisisLiquidacionData
             lab.razon_social AS laboratorio,
             lab.ruc AS laboratorio_ruc,
             cli.razon_social AS cliente,
-            CONCAT(e.nombre, " ", COALESCE(e.apellido, "")) AS empleado_registro
+            CONCAT(e.nombre, " ", COALESCE(e.apellido, "")) AS empleado_registro,
+            pa.medio_pago AS pago_directo_medio_pago,
+            pa.numero_operacion AS pago_directo_numero_operacion,
+            pa.fecha_hora_pago AS pago_directo_fecha_hora_pago,
+            pa.monto_pagado AS pago_directo_monto_pagado,
+            pa.observacion AS pago_directo_observacion
         FROM analisis_laboratorio a
         LEFT JOIN laboratorio lab ON lab.id = a.id_laboratorio
         LEFT JOIN cliente cli ON cli.id = a.id_cliente
         LEFT JOIN empleado e ON e.id = a.id_empleado_registro
+        LEFT JOIN pago_comprobante_analisis_despacho pa ON pa.id = a.id_pago_comprobante_analisis_despacho
         WHERE a.id_despacho_mineral = :id_despacho_mineral
         ORDER BY a.id ASC
         ';
@@ -62,9 +70,15 @@ class VentaMineralAnalisisLiquidacionData
             $row->id_comprobante_analisis_despacho = $row->id_comprobante_analisis_despacho !== null
                 ? (int) $row->id_comprobante_analisis_despacho
                 : null;
+            $row->id_pago_comprobante_analisis_despacho = $row->id_pago_comprobante_analisis_despacho !== null
+                ? (int) $row->id_pago_comprobante_analisis_despacho
+                : null;
             $row->id_laboratorio = $row->id_laboratorio !== null ? (int) $row->id_laboratorio : null;
             $row->ley_hierro = (float) ($row->ley_hierro ?? 0);
             $row->ley_plomo = (float) ($row->ley_plomo ?? 0);
+            $row->pago_directo_monto_pagado = $row->pago_directo_monto_pagado !== null
+                ? (float) $row->pago_directo_monto_pagado
+                : null;
             $row->evidencias = VentaMineralData::decode_json($row->evidencias ?? null);
         }
 
@@ -88,6 +102,9 @@ class VentaMineralAnalisisLiquidacionData
         $row->id_comprobante_analisis_despacho = $row->id_comprobante_analisis_despacho !== null
             ? (int) $row->id_comprobante_analisis_despacho
             : null;
+        $row->id_pago_comprobante_analisis_despacho = $row->id_pago_comprobante_analisis_despacho !== null
+            ? (int) $row->id_pago_comprobante_analisis_despacho
+            : null;
         $row->ley_hierro = (float) ($row->ley_hierro ?? 0);
         $row->ley_plomo = (float) ($row->ley_plomo ?? 0);
         $row->evidencias = VentaMineralData::decode_json($row->evidencias ?? null);
@@ -108,6 +125,7 @@ class VentaMineralAnalisisLiquidacionData
                 : null,
             'id_despacho_mineral' => (int) $d['id_despacho_mineral'],
             'id_comprobante_analisis_despacho' => null,
+            'id_pago_comprobante_analisis_despacho' => null,
             'id_laboratorio' => isset($d['id_laboratorio']) && (int) $d['id_laboratorio'] > 0
                 ? (int) $d['id_laboratorio']
                 : null,
@@ -194,6 +212,45 @@ class VentaMineralAnalisisLiquidacionData
     }
 
     /**
+     * Registra un pago directo sobre uno o varios analisis de laboratorio (sin factura).
+     *
+     * @param array<int, int> $ids_analisis
+     * @param array<string, mixed> $d
+     */
+    public static function registrar_pago_directo_analisis(array $ids_analisis, array $d): int
+    {
+        return DB::transaction(function () use ($ids_analisis, $d) {
+            $idPago = DB::table('pago_comprobante_analisis_despacho')->insertGetId([
+                'id_comprobante_analisis_despacho' => null,
+                'id_cuenta_bancaria_empresa' => isset($d['id_cuenta_bancaria_empresa'])
+                    && (int) $d['id_cuenta_bancaria_empresa'] > 0
+                        ? (int) $d['id_cuenta_bancaria_empresa']
+                        : null,
+                'id_empleado_registro' => (int) $d['id_empleado_registro'],
+                'medio_pago' => (string) $d['medio_pago'],
+                'numero_operacion' => isset($d['numero_operacion']) && $d['numero_operacion'] !== ''
+                    ? (string) $d['numero_operacion']
+                    : null,
+                'fecha_hora_pago' => (string) $d['fecha_hora_pago'],
+                'es_para_detraccion' => 0,
+                'es_pago_directo' => 1,
+                'observacion' => isset($d['observacion']) && $d['observacion'] !== ''
+                    ? (string) $d['observacion']
+                    : null,
+                'evidencias' => VentaMineralData::encode_json($d['evidencias'] ?? null),
+                'monto_pagado' => round((float) $d['monto_pagado'], 2),
+                'created_at' => now()->toDateTimeString(),
+            ]);
+
+            DB::table('analisis_laboratorio')
+                ->whereIn('id', $ids_analisis)
+                ->update(['id_pago_comprobante_analisis_despacho' => $idPago]);
+
+            return $idPago;
+        });
+    }
+
+    /**
      * Asigna un conjunto de analisis a un comprobante de analisis.
      *
      * @param array<int, mixed> $ids_analisis
@@ -242,6 +299,9 @@ class VentaMineralAnalisisLiquidacionData
             $row->id_comprobante_analisis_despacho = $row->id_comprobante_analisis_despacho !== null
                 ? (int) $row->id_comprobante_analisis_despacho
                 : null;
+            $row->id_pago_comprobante_analisis_despacho = $row->id_pago_comprobante_analisis_despacho !== null
+                ? (int) $row->id_pago_comprobante_analisis_despacho
+                : null;
             $row->id_laboratorio = $row->id_laboratorio !== null ? (int) $row->id_laboratorio : null;
             $row->id_cliente = $row->id_cliente !== null ? (int) $row->id_cliente : null;
             $row->porcentaje_humedad = (float) ($row->porcentaje_humedad ?? 0);
@@ -280,7 +340,7 @@ class VentaMineralAnalisisLiquidacionData
     }
 
     /**
-     * Liquidaciones de un despacho.
+     * Liquidaciones de un despacho con sus detalles de elementos.
      */
     public static function get_liquidaciones(int $id_despacho_mineral): array
     {
@@ -291,20 +351,18 @@ class VentaMineralAnalisisLiquidacionData
             li.id_cliente,
             li.id_empleado_registro,
             li.codigo_liquidacion,
-            li.elemento_quimico,
             li.fecha_liquidacion,
+            li.fecha_fijacion,
+            li.porcentaje_igv,
+            li.porcentaje_detraccion,
             li.peso_humedo,
-            li.tara,
             li.porcentaje_humedad,
             li.peso_seco,
             li.merma,
-            li.peso_neto,
-            li.ley_elemento,
-            li.porcentaje_recuperacion,
+            li.peso_seco_neto,
+            li.total_pagables,
             li.total_deducciones,
             li.valor_por_tonelada,
-            li.porcentaje_igv,
-            li.porcentaje_detraccion,
             li.subtotal,
             li.igv,
             li.total,
@@ -323,18 +381,19 @@ class VentaMineralAnalisisLiquidacionData
         ';
 
         $rows = DB::select($sql, ['id_despacho_mineral' => $id_despacho_mineral]);
+        $ids = array_map(fn ($r) => (int) $r->id_liquidacion_mineral, $rows);
+        $detallesPorLiq = self::get_detalles_por_liquidacion($ids);
 
         foreach ($rows as $row) {
-            $row->id_liquidacion_mineral = (int) $row->id_liquidacion_mineral;
-            $row->id_cliente = $row->id_cliente !== null ? (int) $row->id_cliente : null;
-            $row->estado = $row->estado ?? EstadoLiquidacionMineral::Borrador->value;
+            self::normalizar_liquidacion($row);
+            $row->detalles = $detallesPorLiq[$row->id_liquidacion_mineral] ?? [];
         }
 
         return $rows;
     }
 
     /**
-     * Una liquidacion de mineral.
+     * Una liquidacion de mineral con sus detalles.
      */
     public static function get_liquidacion(int $id_liquidacion_mineral): ?object
     {
@@ -347,10 +406,90 @@ class VentaMineralAnalisisLiquidacionData
         }
 
         $row->id_liquidacion_mineral = (int) $row->id;
-        $row->id_cliente = $row->id_cliente !== null ? (int) $row->id_cliente : null;
-        $row->estado = $row->estado ?? EstadoLiquidacionMineral::Borrador->value;
+        self::normalizar_liquidacion($row);
+        $detalles = self::get_detalles_por_liquidacion([$row->id_liquidacion_mineral]);
+        $row->detalles = $detalles[$row->id_liquidacion_mineral] ?? [];
 
         return $row;
+    }
+
+    /**
+     * Normaliza los tipos numericos de una liquidacion.
+     */
+    private static function normalizar_liquidacion(object $row): void
+    {
+        $row->id_liquidacion_mineral = (int) $row->id_liquidacion_mineral;
+        $row->id_cliente = $row->id_cliente !== null ? (int) $row->id_cliente : null;
+        $row->porcentaje_igv = (float) ($row->porcentaje_igv ?? 0);
+        $row->porcentaje_detraccion = (float) ($row->porcentaje_detraccion ?? 0);
+        $row->peso_humedo = (float) ($row->peso_humedo ?? 0);
+        $row->porcentaje_humedad = (float) ($row->porcentaje_humedad ?? 0);
+        $row->peso_seco = (float) ($row->peso_seco ?? 0);
+        $row->merma = (float) ($row->merma ?? 0);
+        $row->peso_seco_neto = (float) ($row->peso_seco_neto ?? 0);
+        $row->total_pagables = (float) ($row->total_pagables ?? 0);
+        $row->total_deducciones = (float) ($row->total_deducciones ?? 0);
+        $row->valor_por_tonelada = (float) ($row->valor_por_tonelada ?? 0);
+        $row->subtotal = (float) ($row->subtotal ?? 0);
+        $row->igv = (float) ($row->igv ?? 0);
+        $row->total = (float) ($row->total ?? 0);
+        $row->detraccion = (float) ($row->detraccion ?? 0);
+        $row->neto = (float) ($row->neto ?? 0);
+        $row->estado = $row->estado ?? EstadoLiquidacionMineral::Borrador->value;
+    }
+
+    /**
+     * Detalles de elementos quimicos agrupados por liquidacion.
+     *
+     * @param array<int, int> $ids_liquidaciones
+     * @return array<int, array<int, object>>
+     */
+    public static function get_detalles_por_liquidacion(array $ids_liquidaciones): array
+    {
+        if (empty($ids_liquidaciones)) {
+            return [];
+        }
+
+        $rows = DB::table('detalle_liquidacion_mineral')
+            ->whereIn('id_liquidacion_mineral', $ids_liquidaciones)
+            ->orderBy('id', 'asc')
+            ->get();
+
+        $resultado = [];
+        foreach ($rows as $row) {
+            $row->id_detalle_liquidacion_mineral = (int) $row->id;
+            $row->id_liquidacion_mineral = (int) $row->id_liquidacion_mineral;
+            $row->ley_elemento = (float) ($row->ley_elemento ?? 0);
+            $row->precio = (float) ($row->precio ?? 0);
+            $row->pagable = (float) ($row->pagable ?? 0);
+            $resultado[$row->id_liquidacion_mineral][] = $row;
+        }
+
+        return $resultado;
+    }
+
+    /**
+     * Reemplaza los elementos (detalles) de una liquidacion.
+     *
+     * @param array<int, array<string, mixed>> $detalles
+     */
+    public static function reemplazar_detalles_liquidacion(int $id_liquidacion_mineral, array $detalles): void
+    {
+        DB::table('detalle_liquidacion_mineral')
+            ->where('id_liquidacion_mineral', $id_liquidacion_mineral)
+            ->delete();
+
+        foreach ($detalles as $d) {
+            DetalleLiquidacionMineral::insert([
+                'id_liquidacion_mineral' => $id_liquidacion_mineral,
+                'elemento_quimico' => (string) $d['elemento_quimico'],
+                'ley_elemento' => (float) ($d['ley_elemento'] ?? 0),
+                'unidad_medida' => $d['unidad_medida'] ?? null,
+                'precio' => (float) ($d['precio'] ?? 0),
+                'unidad_medida_precio' => $d['unidad_medida_precio'] ?? null,
+                'pagable' => round((float) ($d['pagable'] ?? 0), 2),
+            ]);
+        }
     }
 
     /**
@@ -365,20 +504,20 @@ class VentaMineralAnalisisLiquidacionData
             'id_cliente' => (int) $d['id_cliente'],
             'id_empleado_registro' => (int) $d['id_empleado_registro'],
             'codigo_liquidacion' => (string) $d['codigo_liquidacion'],
-            'elemento_quimico' => (string) $d['elemento_quimico'],
             'fecha_liquidacion' => (string) $d['fecha_liquidacion'],
+            'fecha_fijacion' => isset($d['fecha_fijacion']) && $d['fecha_fijacion'] !== ''
+                ? (string) $d['fecha_fijacion']
+                : null,
+            'porcentaje_igv' => (float) ($d['porcentaje_igv'] ?? 0),
+            'porcentaje_detraccion' => (float) ($d['porcentaje_detraccion'] ?? 0),
             'peso_humedo' => (float) ($d['peso_humedo'] ?? 0),
-            'tara' => (float) ($d['tara'] ?? 0),
             'porcentaje_humedad' => (float) ($d['porcentaje_humedad'] ?? 0),
             'peso_seco' => (float) ($d['peso_seco'] ?? 0),
             'merma' => (float) ($d['merma'] ?? 0),
-            'peso_neto' => (float) ($d['peso_neto'] ?? 0),
-            'ley_elemento' => (float) ($d['ley_elemento'] ?? 0),
-            'porcentaje_recuperacion' => (float) ($d['porcentaje_recuperacion'] ?? 0),
+            'peso_seco_neto' => (float) ($d['peso_seco_neto'] ?? 0),
+            'total_pagables' => round((float) ($d['total_pagables'] ?? 0), 2),
             'total_deducciones' => round((float) ($d['total_deducciones'] ?? 0), 2),
             'valor_por_tonelada' => round((float) ($d['valor_por_tonelada'] ?? 0), 2),
-            'porcentaje_igv' => (float) ($d['porcentaje_igv'] ?? 0),
-            'porcentaje_detraccion' => (float) ($d['porcentaje_detraccion'] ?? 0),
             'subtotal' => round((float) ($d['subtotal'] ?? 0), 2),
             'igv' => round((float) ($d['igv'] ?? 0), 2),
             'total' => round((float) ($d['total'] ?? 0), 2),
@@ -402,20 +541,20 @@ class VentaMineralAnalisisLiquidacionData
         $actualizaciones = [
             'id_cliente' => (int) $d['id_cliente'],
             'codigo_liquidacion' => (string) $d['codigo_liquidacion'],
-            'elemento_quimico' => (string) $d['elemento_quimico'],
             'fecha_liquidacion' => (string) $d['fecha_liquidacion'],
+            'fecha_fijacion' => isset($d['fecha_fijacion']) && $d['fecha_fijacion'] !== ''
+                ? (string) $d['fecha_fijacion']
+                : null,
+            'porcentaje_igv' => (float) ($d['porcentaje_igv'] ?? 0),
+            'porcentaje_detraccion' => (float) ($d['porcentaje_detraccion'] ?? 0),
             'peso_humedo' => (float) ($d['peso_humedo'] ?? 0),
-            'tara' => (float) ($d['tara'] ?? 0),
             'porcentaje_humedad' => (float) ($d['porcentaje_humedad'] ?? 0),
             'peso_seco' => (float) ($d['peso_seco'] ?? 0),
             'merma' => (float) ($d['merma'] ?? 0),
-            'peso_neto' => (float) ($d['peso_neto'] ?? 0),
-            'ley_elemento' => (float) ($d['ley_elemento'] ?? 0),
-            'porcentaje_recuperacion' => (float) ($d['porcentaje_recuperacion'] ?? 0),
+            'peso_seco_neto' => (float) ($d['peso_seco_neto'] ?? 0),
+            'total_pagables' => round((float) ($d['total_pagables'] ?? 0), 2),
             'total_deducciones' => round((float) ($d['total_deducciones'] ?? 0), 2),
             'valor_por_tonelada' => round((float) ($d['valor_por_tonelada'] ?? 0), 2),
-            'porcentaje_igv' => (float) ($d['porcentaje_igv'] ?? 0),
-            'porcentaje_detraccion' => (float) ($d['porcentaje_detraccion'] ?? 0),
             'subtotal' => round((float) ($d['subtotal'] ?? 0), 2),
             'igv' => round((float) ($d['igv'] ?? 0), 2),
             'total' => round((float) ($d['total'] ?? 0), 2),
@@ -432,13 +571,19 @@ class VentaMineralAnalisisLiquidacionData
     }
 
     /**
-     * Elimina una liquidacion de mineral.
+     * Elimina una liquidacion de mineral y sus detalles.
      */
     public static function eliminar_liquidacion(int $id_liquidacion_mineral): void
     {
-        DB::table('liquidacion_mineral')
-            ->where('id', $id_liquidacion_mineral)
-            ->delete();
+        DB::transaction(function () use ($id_liquidacion_mineral) {
+            DB::table('detalle_liquidacion_mineral')
+                ->where('id_liquidacion_mineral', $id_liquidacion_mineral)
+                ->delete();
+
+            DB::table('liquidacion_mineral')
+                ->where('id', $id_liquidacion_mineral)
+                ->delete();
+        });
     }
 
     /**

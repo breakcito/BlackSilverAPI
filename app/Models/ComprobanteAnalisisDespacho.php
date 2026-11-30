@@ -16,6 +16,7 @@ class ComprobanteAnalisisDespacho extends Model
         'codigo_comprobante',
         'fecha_emision',
         'con_detraccion',
+        'es_autodetraible',
         'porcentaje_detraccion', // 12%
         'porcentaje_igv',
         'subtotal',

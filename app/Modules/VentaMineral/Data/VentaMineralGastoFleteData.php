@@ -32,6 +32,7 @@ class VentaMineralGastoFleteData
             f.guia_remitente,
             f.segunda_guia_remitente,
             f.peso_guia,
+            f.peso_segunda_guia,
             f.codigo_ticket_balanza,
             f.peso_bruto,
             f.tara,
@@ -62,6 +63,10 @@ class VentaMineralGastoFleteData
             $row->id_flete_despacho = (int) $row->id_flete_despacho;
             $row->id_comprobante_flete_despacho = $row->id_comprobante_flete_despacho !== null
                 ? (int) $row->id_comprobante_flete_despacho
+                : null;
+            $row->peso_guia = (float) ($row->peso_guia ?? 0);
+            $row->peso_segunda_guia = $row->peso_segunda_guia !== null
+                ? (float) $row->peso_segunda_guia
                 : null;
             $row->evidencias = VentaMineralData::decode_json($row->evidencias ?? null);
         }
@@ -259,12 +264,12 @@ class VentaMineralGastoFleteData
                 ? (string) $d['guia_remitente']
                 : null,
             'peso_guia' => (float) ($d['peso_guia'] ?? 0),
-            // La balanza se registra despues: el flete nace sin ella.
-            'codigo_ticket_balanza' => null,
-            'peso_bruto' => 0,
-            'tara' => 0,
-            'peso_neto' => 0,
-            'fecha_hora_pesaje' => null,
+            'segunda_guia_remitente' => isset($d['segunda_guia_remitente']) && $d['segunda_guia_remitente'] !== ''
+                ? (string) $d['segunda_guia_remitente']
+                : null,
+            'peso_segunda_guia' => array_key_exists('peso_segunda_guia', $d) && $d['peso_segunda_guia'] !== null
+                ? (float) $d['peso_segunda_guia']
+                : null,
             'largo' => (float) ($d['largo'] ?? 0),
             'ancho' => (float) ($d['ancho'] ?? 0),
             'alto' => (float) ($d['alto'] ?? 0),
@@ -289,9 +294,6 @@ class VentaMineralGastoFleteData
         $actualizaciones = [
             'codigo_ticket_balanza' => isset($d['codigo_ticket_balanza']) && $d['codigo_ticket_balanza'] !== ''
                 ? (string) $d['codigo_ticket_balanza']
-                : null,
-            'segunda_guia_remitente' => isset($d['segunda_guia_remitente']) && $d['segunda_guia_remitente'] !== ''
-                ? (string) $d['segunda_guia_remitente']
                 : null,
             'peso_bruto' => (float) ($d['peso_bruto'] ?? 0),
             'tara' => (float) ($d['tara'] ?? 0),

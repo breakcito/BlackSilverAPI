@@ -13,7 +13,10 @@ class AnalisisLaboratorio extends Model
     protected $fillable = [
         'id_lote_mineral',
         'id_despacho_mineral',
-        'id_comprobante_analisis_despacho',
+        // o uno o el otro
+        'id_comprobante_analisis_despacho', // si se tiene comprobante
+        'id_pago_comprobante_analisis_despacho', // si se registra pago directo
+        //
         'id_laboratorio',
         'id_cliente',
         'id_empleado_registro',

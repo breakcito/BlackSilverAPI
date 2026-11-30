@@ -156,7 +156,6 @@ class VentaMineralGastoFleteController extends Controller
 
         $validator = Validator::make($request->all(), [
             'codigo_ticket_balanza' => 'required|string|max:50',
-            'segunda_guia_remitente' => 'nullable|string|max:50',
             'peso_bruto'            => 'required|numeric|min:0.000001',
             'tara'                  => 'required|numeric|min:0.000001',
             'fecha_hora_pesaje'     => 'required|date',
@@ -173,7 +172,6 @@ class VentaMineralGastoFleteController extends Controller
 
         $payload = [
             'codigo_ticket_balanza' => (string) $request->input('codigo_ticket_balanza'),
-            'segunda_guia_remitente' => $request->input('segunda_guia_remitente'),
             'peso_bruto'            => (float) $request->input('peso_bruto'),
             'tara'                  => (float) $request->input('tara'),
             'fecha_hora_pesaje'     => (string) $request->input('fecha_hora_pesaje'),
@@ -206,6 +204,8 @@ class VentaMineralGastoFleteController extends Controller
             'licencia_conductor'       => 'nullable|string|max:50',
             'guia_remitente'           => 'nullable|string|max:50',
             'peso_guia'                => 'required|numeric|min:0.000001',
+            'segunda_guia_remitente'   => 'nullable|string|max:50',
+            'peso_segunda_guia'        => 'nullable|numeric|min:0',
             'largo'                    => 'nullable|numeric|min:0',
             'ancho'                    => 'nullable|numeric|min:0',
             'alto'                     => 'nullable|numeric|min:0',
@@ -224,6 +224,10 @@ class VentaMineralGastoFleteController extends Controller
             'licencia_conductor'       => $request->input('licencia_conductor'),
             'guia_remitente'           => $request->input('guia_remitente'),
             'peso_guia'                => (float) $request->input('peso_guia'),
+            'segunda_guia_remitente'   => $request->input('segunda_guia_remitente'),
+            'peso_segunda_guia'        => $request->has('peso_segunda_guia') && $request->input('peso_segunda_guia') !== ''
+                ? (float) $request->input('peso_segunda_guia')
+                : null,
             'largo'                    => (float) ($request->input('largo') ?? 0),
             'ancho'                    => (float) ($request->input('ancho') ?? 0),
             'alto'                     => (float) ($request->input('alto') ?? 0),
