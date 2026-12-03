@@ -103,18 +103,16 @@ class CalculosDespacho
     }
 
     /**
-     * Neto a pagar: el total menos la detraccion (o el total integro cuando
-     * el comprobante es autodetraible).
+     * Neto a pagar: el total menos la detraccion.
+     *
+     * El indicador de autodetraccion no altera este importe: solo indica que
+     * al momento de pagar se paga el total en un solo movimiento.
      */
     public static function neto_a_pagar(
         float $total,
         float $montoDetraccion,
         bool $esAutodetraible = false
     ): float {
-        if ($esAutodetraible) {
-            return self::round2($total);
-        }
-
         return self::round2($total - $montoDetraccion);
     }
 

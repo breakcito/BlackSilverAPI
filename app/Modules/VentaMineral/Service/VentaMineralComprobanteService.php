@@ -396,9 +396,8 @@ class VentaMineralComprobanteService
                 'precio_por_tonelada' => $precio,
             ];
         } elseif ($tipo === 'molienda') {
-            // El monto de la molienda incluye IGV: se desglosa a partir del total.
-            $desglosarDesdeTotal = true;
-
+            // El importe de la molienda (toneladas x precio) es el SUBTOTAL;
+            // sobre el se calcula IGV, total, detraccion y neto.
             $despacho = VentaMineralData::get_despacho($id_despacho_mineral);
             if ($despacho !== null && trim((string) ($despacho->molino_ruc ?? '')) === CalculosDespacho::RUC_MOLINO_IOLITE && $conDetraccion && !array_key_exists('es_autodetraible', $payload)) {
                 $esAutodetraible = true;
@@ -416,9 +415,9 @@ class VentaMineralComprobanteService
 
             $precioPorTonelada = (float) ($payload['precio_por_tonelada'] ?? 0);
             if ($precioPorTonelada > 0 && $cantidadToneladas > 0) {
-                $totalBruto = CalculosDespacho::subtotal_flete($cantidadToneladas, $precioPorTonelada);
+                $subtotal = CalculosDespacho::subtotal_flete($cantidadToneladas, $precioPorTonelada);
             } else {
-                $totalBruto = CalculosDespacho::round2((float) ($payload['monto'] ?? 0));
+                $subtotal = CalculosDespacho::round2((float) ($payload['monto'] ?? 0));
             }
 
             $extras = [
