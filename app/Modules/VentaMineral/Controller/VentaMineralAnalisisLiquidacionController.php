@@ -277,6 +277,8 @@ class VentaMineralAnalisisLiquidacionController extends Controller
             'porcentaje_humedad'             => 'nullable|numeric|min:0|max:100',
             'peso_seco'                      => 'nullable|numeric|min:0',
             'merma'                          => 'nullable|numeric|min:0|max:100',
+            'peso_seco_neto'                 => 'nullable|numeric|min:0',
+            'total_pagables'                 => 'nullable|numeric|min:0',
             'total_deducciones'              => 'nullable|numeric|min:0',
             'porcentaje_igv'                 => 'nullable|numeric|min:0|max:100',
             'porcentaje_detraccion'          => 'nullable|numeric|min:0|max:100',
@@ -319,6 +321,12 @@ class VentaMineralAnalisisLiquidacionController extends Controller
                 : null,
             'merma'                 => $request->has('merma') && $request->input('merma') !== null && $request->input('merma') !== ''
                 ? (float) $request->input('merma')
+                : null,
+            'peso_seco_neto'        => $request->has('peso_seco_neto') && $request->input('peso_seco_neto') !== null && $request->input('peso_seco_neto') !== ''
+                ? (float) $request->input('peso_seco_neto')
+                : null,
+            'total_pagables'        => $request->has('total_pagables') && $request->input('total_pagables') !== null && $request->input('total_pagables') !== ''
+                ? (float) $request->input('total_pagables')
                 : null,
             'total_deducciones'     => (float) ($request->input('total_deducciones') ?? 0),
             'porcentaje_igv'        => $request->input('porcentaje_igv'),

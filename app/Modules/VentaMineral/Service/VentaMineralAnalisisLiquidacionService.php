@@ -558,7 +558,7 @@ class VentaMineralAnalisisLiquidacionService
      * Calcula los importes de una liquidacion de mineral.
      *
      * peso_seco (TMS)       = peso_humedo * (1 - %humedad/100)  [o editable]
-     * peso_seco_neto (TMSN) = peso_seco * (1 - %merma/100)
+     * peso_seco_neto (TMSN) = peso_seco * (1 - %merma/100)      [o editable]
      * total_pagables        = suma(detalles.pagable)
      * valor_por_tonelada    = total_pagables - total_deducciones
      * subtotal              = valor_por_tonelada * peso_seco_neto
@@ -586,11 +586,17 @@ class VentaMineralAnalisisLiquidacionService
             ? CalculosDespacho::round3(max(0.0, (float) $payload['peso_seco']))
             : $pesoSecoCalculado;
 
-        $pesoSecoNeto = CalculosDespacho::round3(
+        $pesoSecoNetoCalculado = CalculosDespacho::round3(
             max(0.0, $pesoSeco * (1.0 - ($merma / 100.0)))
         );
+        $pesoSecoNeto = ($payload['peso_seco_neto'] ?? null) !== null
+            ? CalculosDespacho::round3(max(0.0, (float) $payload['peso_seco_neto']))
+            : $pesoSecoNetoCalculado;
 
-        $totalPagablesExacto = array_reduce($detalles, fn (float $acc, array $d) => $acc + (float) $d['pagable'], 0.0);
+        $totalPagablesCalculado = array_reduce($detalles, fn (float $acc, array $d) => $acc + (float) $d['pagable'], 0.0);
+        $totalPagablesExacto = ($payload['total_pagables'] ?? null) !== null
+            ? max(0.0, (float) $payload['total_pagables'])
+            : $totalPagablesCalculado;
         $totalDeduccionesExacto = max(0.0, (float) ($payload['total_deducciones'] ?? 0));
         $valorPorToneladaExacto = max(0.0, $totalPagablesExacto - $totalDeduccionesExacto);
 
