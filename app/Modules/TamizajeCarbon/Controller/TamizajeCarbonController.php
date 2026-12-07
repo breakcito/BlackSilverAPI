@@ -255,6 +255,9 @@ class TamizajeCarbonController
 
     /**
      * Grupos de gastos de un tipo de operacion con sus totales.
+     *
+     * `mes` y `anio` acotan el listado al periodo que se esta viendo: sin
+     * ellos devuelve todos los grupos del tipo indicado.
      */
     public function get_grupos_gastos(Request $request): JsonResponse
     {
@@ -263,7 +266,11 @@ class TamizajeCarbonController
             return response()->json(ApiResponse::error('El tipo debe ser zarandeo o blending'), 422);
         }
 
-        return response()->json(GrupoGastosService::get_grupos($tipo));
+        return response()->json(GrupoGastosService::get_grupos(
+            tipo: $tipo,
+            mes: (int) $request->query('mes'),
+            anio: (int) $request->query('anio'),
+        ));
     }
 
     /**

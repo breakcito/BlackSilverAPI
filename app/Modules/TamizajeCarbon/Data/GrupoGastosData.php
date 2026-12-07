@@ -37,10 +37,14 @@ class GrupoGastosData
     /**
      * Grupos de gastos de un tipo de operacion con sus totales.
      *
+     * Con periodo (0 = sin filtro) solo vuelven los grupos que tienen ALGUNA
+     * operacion dentro de ese mes/ano: un grupo puede abarcar varios meses y
+     * se muestra en cada uno donde tenga operaciones.
+     *
      * @param string $tipo TipoOperacionGrupoGastos: 'zarandeo' | 'blending'
      * @return array<object>
      */
-    public static function get_grupos(string $tipo): array
+    public static function get_grupos(string $tipo, int $mes = 0, int $anio = 0): array
     {
         $sql = '
             SELECT
@@ -66,10 +70,33 @@ class GrupoGastosData
             FROM grupo_gastos gg
             LEFT JOIN (' . self::sql_miembros() . ') gm ON gm.id_grupo_gastos = gg.id
             WHERE gg.tipo = :tipo
-            ORDER BY gg.created_at DESC, gg.id DESC
         ';
 
-        return DB::select($sql, ['tipo' => $tipo]);
+        $params = ['tipo' => $tipo];
+
+        // El EXISTS usa `:mes`/`:anio` una sola vez: los prepares nativos de
+        // PDO no admiten reutilizar un placeholder con nombre.
+        $periodo = $mes > 0 && $anio > 0
+            ? 'MONTH(m.fecha) = :mes AND YEAR(m.fecha) = :anio'
+            : ($anio > 0 ? 'YEAR(m.fecha) = :anio' : null);
+
+        if ($periodo !== null) {
+            $sql .= ' AND EXISTS (
+                SELECT 1
+                FROM (' . OperacionesAgrupadasCarbonData::sql_miembros() . ') m
+                WHERE m.id_grupo_gastos = gg.id
+                  AND ' . $periodo . '
+            )';
+
+            if ($mes > 0 && $anio > 0) {
+                $params['mes'] = $mes;
+            }
+            $params['anio'] = $anio;
+        }
+
+        $sql .= ' ORDER BY gg.created_at DESC, gg.id DESC';
+
+        return DB::select($sql, $params);
     }
 
     /**

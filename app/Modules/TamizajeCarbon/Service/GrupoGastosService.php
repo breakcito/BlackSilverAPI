@@ -23,10 +23,12 @@ class GrupoGastosService
      * Grupos de gastos de un tipo de operacion con sus totales.
      *
      * @param string $tipo TipoOperacionGrupoGastos: 'zarandeo' | 'blending'
+     * @param int $mes Mes del periodo (0 = sin filtro)
+     * @param int $anio Anio del periodo (0 = sin filtro)
      */
-    public static function get_grupos(string $tipo): array
+    public static function get_grupos(string $tipo, int $mes = 0, int $anio = 0): array
     {
-        return ApiResponse::success(GrupoGastosData::get_grupos($tipo));
+        return ApiResponse::success(GrupoGastosData::get_grupos($tipo, $mes, $anio));
     }
 
     /**
