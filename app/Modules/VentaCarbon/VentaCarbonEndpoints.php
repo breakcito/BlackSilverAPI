@@ -36,7 +36,11 @@ Route::middleware('auth.jwt.custom')->group(function () {
         // interpretaria como un id de venta.
         Route::get('blendings', 'get_blendings');
         Route::get('{id_venta_carbon}', 'get_venta');
+        Route::put('{id_venta_carbon}', 'actualizar_venta');
+        Route::delete('{id_venta_carbon}', 'eliminar_venta');
         Route::post('{id_venta_carbon}/cargas', 'registrar_cargas');
+        Route::put('{id_venta_carbon}/cargas/{id_carga_venta_carbon}', 'actualizar_carga');
+        Route::delete('{id_venta_carbon}/cargas/{id_carga_venta_carbon}', 'eliminar_carga');
         Route::post(
             '{id_venta_carbon}/cargas/{id_carga_venta_carbon}/confirmar-llegada',
             'confirmar_llegada'
@@ -49,6 +53,7 @@ Route::middleware('auth.jwt.custom')->group(function () {
             // Liquidaciones
             Route::post('liquidaciones', 'registrar_liquidacion');
             Route::put('liquidaciones/{id_liquidacion_venta_carbon}', 'actualizar_liquidacion');
+            Route::delete('liquidaciones/{id_liquidacion_venta_carbon}', 'eliminar_liquidacion');
             Route::post(
                 'liquidaciones/{id_liquidacion_venta_carbon}/confirmar',
                 'confirmar_liquidacion'
@@ -58,7 +63,19 @@ Route::middleware('auth.jwt.custom')->group(function () {
                 'registrar_comprobante'
             );
 
+            // Comprobantes
+            Route::put('comprobantes/{id_comprobante_venta_carbon}', 'actualizar_comprobante');
+            Route::delete('comprobantes/{id_comprobante_venta_carbon}', 'eliminar_comprobante');
+
             // Pagos
             Route::post('comprobantes/{id_comprobante_venta_carbon}/pagos', 'registrar_pago');
+            Route::put(
+                'comprobantes/{id_comprobante_venta_carbon}/pagos/{id_pago_venta_carbon}',
+                'actualizar_pago'
+            );
+            Route::delete(
+                'comprobantes/{id_comprobante_venta_carbon}/pagos/{id_pago_venta_carbon}',
+                'eliminar_pago'
+            );
         });
 });

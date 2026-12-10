@@ -138,6 +138,16 @@ class BlendingCarbonController
     }
 
     /**
+     * Elimina un blending y devuelve el stock tomado a stock_carbon.
+     */
+    public function eliminar_blending(int $id_blending_carbon): JsonResponse
+    {
+        return response()->json(
+            BlendingCarbonService::eliminar_blending($id_blending_carbon)
+        );
+    }
+
+    /**
      * Agrega mas stock tomado a un blending ya registrado.
      */
     public function agregar_detalles(Request $request, int $id_blending_carbon): JsonResponse

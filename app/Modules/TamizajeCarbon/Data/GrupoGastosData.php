@@ -191,4 +191,48 @@ class GrupoGastosData
 
         return (int) $fila->id_grupo_gastos;
     }
+
+    /**
+     * Elimina un grupo de gastos completo junto con todos sus zarandeos (o
+     * blendings) y gastos de produccion, revirtiendo los stocks afectados.
+     */
+    public static function eliminar_grupo(int $id_grupo_gastos): void
+    {
+        DB::transaction(function () use ($id_grupo_gastos) {
+            $grupo = DB::table('grupo_gastos')
+                ->where('id', $id_grupo_gastos)
+                ->lockForUpdate()
+                ->first();
+
+            if ($grupo === null) {
+                throw new \RuntimeException('El grupo de gastos indicado no existe');
+            }
+
+            if ($grupo->tipo === TipoOperacionGrupoGastos::Blending->value) {
+                $blendings = DB::table('blending_carbon')
+                    ->where('id_grupo_gastos', $id_grupo_gastos)
+                    ->get();
+
+                foreach ($blendings as $b) {
+                    BlendingCarbonData::eliminar_blending((int) $b->id, true);
+                }
+            } else {
+                $zarandeos = DB::table('zarandeo_carbon')
+                    ->where('id_grupo_gastos', $id_grupo_gastos)
+                    ->get();
+
+                foreach ($zarandeos as $z) {
+                    TamizajeCarbonData::eliminar_zarandeo((int) $z->id, true);
+                }
+            }
+
+            DB::table('gasto_produccion_carbon')
+                ->where('id_grupo_gastos', $id_grupo_gastos)
+                ->delete();
+
+            DB::table('grupo_gastos')
+                ->where('id', $id_grupo_gastos)
+                ->delete();
+        });
+    }
 }

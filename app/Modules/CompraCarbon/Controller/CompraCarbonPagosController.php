@@ -121,6 +121,119 @@ class CompraCarbonPagosController
         );
     }
 
+    /**
+     * Actualiza un pago al proveedor.
+     */
+    public function actualizar_pago_proveedor(
+        Request $request,
+        int $id_compra_carbon,
+        int $id_pago_compra_carbon
+    ): JsonResponse {
+        if ($request->has('es_para_detraccion')) {
+            $request->merge(['es_para_detraccion' => $request->boolean('es_para_detraccion')]);
+        }
+
+        $validator = Validator::make($request->all(), [
+            'id_cuenta_bancaria_empresa' => 'required_if:medio_pago,Transferencia,Depósito|nullable|integer|min:1',
+            'id_cuenta_bancaria_proveedor' => 'required_if:medio_pago,Transferencia,Depósito|nullable|integer|min:1',
+            'medio_pago' => 'required|string|in:Transferencia,Depósito,Efectivo',
+            'numero_operacion' => 'nullable|string|max:64',
+            'fecha_hora_pago' => 'required|string',
+            'es_para_detraccion' => 'nullable|boolean',
+            'monto_pagado' => 'required|numeric|min:0.01',
+            'observacion' => 'nullable|string|max:500',
+        ], [
+            'id_cuenta_bancaria_empresa.required_if' => 'Para transferencias o depósitos la cuenta de origen de la empresa es obligatoria',
+            'id_cuenta_bancaria_proveedor.required_if' => 'Para transferencias o depósitos la cuenta de destino del proveedor es obligatoria',
+            'medio_pago.required' => 'El medio de pago es obligatorio',
+            'fecha_hora_pago.required' => 'La fecha y hora de pago son obligatorias',
+            'monto_pagado.required' => 'El monto pagado es obligatorio',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json(ApiResponse::error($validator->errors()->first()), 422);
+        }
+
+        return response()->json(
+            CompraCarbonPagosService::actualizar_pago_proveedor(
+                $id_compra_carbon,
+                $id_pago_compra_carbon,
+                $validator->validated()
+            )
+        );
+    }
+
+    /**
+     * Elimina un pago al proveedor.
+     */
+    public function eliminar_pago_proveedor(
+        int $id_compra_carbon,
+        int $id_pago_compra_carbon
+    ): JsonResponse {
+        return response()->json(
+            CompraCarbonPagosService::eliminar_pago_proveedor(
+                $id_compra_carbon,
+                $id_pago_compra_carbon
+            )
+        );
+    }
+
+    /**
+     * Actualiza un pago de transporte.
+     */
+    public function actualizar_pago_transporte(
+        Request $request,
+        int $id_compra_carbon,
+        int $id_pago_transporte_carbon
+    ): JsonResponse {
+        if ($request->has('es_para_detraccion')) {
+            $request->merge(['es_para_detraccion' => $request->boolean('es_para_detraccion')]);
+        }
+
+        $validator = Validator::make($request->all(), [
+            'id_cuenta_bancaria_empresa' => 'required_if:medio_pago,Transferencia,Depósito|nullable|integer|min:1',
+            'id_cuenta_bancaria_transportista' => 'nullable|integer|min:1',
+            'medio_pago' => 'required|string|in:Transferencia,Depósito,Efectivo',
+            'numero_operacion' => 'nullable|string|max:64',
+            'fecha_hora_pago' => 'required|string',
+            'es_para_detraccion' => 'nullable|boolean',
+            'monto_pagado' => 'required|numeric|min:0.01',
+            'observacion' => 'nullable|string|max:500',
+        ], [
+            'id_cuenta_bancaria_empresa.required_if' => 'Para transferencias o depósitos la cuenta de origen de la empresa es obligatoria',
+            'medio_pago.required' => 'El medio de pago es obligatorio',
+            'fecha_hora_pago.required' => 'La fecha y hora de pago son obligatorias',
+            'monto_pagado.required' => 'El monto pagado es obligatorio',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json(ApiResponse::error($validator->errors()->first()), 422);
+        }
+
+        return response()->json(
+            CompraCarbonPagosService::actualizar_pago_transporte(
+                $id_compra_carbon,
+                $id_pago_transporte_carbon,
+                $validator->validated()
+            )
+        );
+    }
+
+    /**
+     * Elimina un pago de transporte.
+     */
+    public function eliminar_pago_transporte(
+        int $id_compra_carbon,
+        int $id_pago_transporte_carbon
+    ): JsonResponse {
+        return response()->json(
+            CompraCarbonPagosService::eliminar_pago_transporte(
+                $id_compra_carbon,
+                $id_pago_transporte_carbon
+            )
+        );
+    }
+
     private function normalizar_json_fields(Request $request): void
     {
         foreach (['ids_cargas', 'anticipos'] as $field) {

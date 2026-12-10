@@ -801,6 +801,340 @@ class VentaCarbonData
     }
 
     /**
+     * Actualiza la cabecera de una venta de carbon.
+     *
+     * @param array<string, mixed> $d
+     */
+    public static function actualizar_venta(int $id_venta_carbon, array $d): void
+    {
+        DB::transaction(function () use ($id_venta_carbon, $d) {
+            $venta = DB::table('venta_carbon')
+                ->where('id', $id_venta_carbon)
+                ->lockForUpdate()
+                ->first();
+
+            if ($venta === null) {
+                throw new \RuntimeException('Venta de carbón no encontrada');
+            }
+
+            $tieneCargas = DB::table('carga_venta_carbon')
+                ->where('id_venta_carbon', $id_venta_carbon)
+                ->exists();
+            $tieneLiquidaciones = Schema::hasTable('liquidacion_venta_carbon')
+                && DB::table('liquidacion_venta_carbon')
+                    ->where('id_venta_carbon', $id_venta_carbon)
+                    ->exists();
+
+            if ($tieneCargas
+                && array_key_exists('id_almacen_empresa_salida', $d)
+                && (int) $d['id_almacen_empresa_salida'] !== (int) $venta->id_almacen_empresa_salida
+            ) {
+                throw new \RuntimeException(
+                    'No se puede cambiar el almacén de salida porque la venta ya tiene cargas despachadas'
+                );
+            }
+
+            if ($tieneLiquidaciones) {
+                if (array_key_exists('id_cliente', $d)
+                    && (int) $d['id_cliente'] !== (int) $venta->id_cliente
+                ) {
+                    throw new \RuntimeException(
+                        'No se puede cambiar el cliente facturado porque la venta ya tiene liquidaciones registradas'
+                    );
+                }
+                if (array_key_exists('porcentaje_igv', $d)
+                    && abs((float) $d['porcentaje_igv'] - (float) $venta->porcentaje_igv) > 0.001
+                ) {
+                    throw new \RuntimeException(
+                        'No se puede cambiar el porcentaje de IGV porque la venta ya tiene liquidaciones registradas'
+                    );
+                }
+                if (array_key_exists('porcentaje_detraccion', $d)
+                    && abs((float) $d['porcentaje_detraccion'] - (float) $venta->porcentaje_detraccion) > 0.001
+                ) {
+                    throw new \RuntimeException(
+                        'No se puede cambiar el porcentaje de detracción porque la venta ya tiene liquidaciones registradas'
+                    );
+                }
+            }
+
+            $campos = [
+                'id_empresa',
+                'id_cliente',
+                'id_cliente_destino',
+                'id_almacen_empresa_salida',
+                'id_almacen_cliente_llegada',
+                'porcentaje_igv',
+                'porcentaje_detraccion',
+            ];
+            $update = [];
+            foreach ($campos as $c) {
+                if (array_key_exists($c, $d) && $d[$c] !== null) {
+                    $update[$c] = $d[$c];
+                }
+            }
+
+            if (!empty($update)) {
+                DB::table('venta_carbon')->where('id', $id_venta_carbon)->update($update);
+            }
+        });
+    }
+
+    /**
+     * Elimina una venta de carbon si no tiene cargas ni registros dependientes.
+     */
+    public static function eliminar_venta(int $id_venta_carbon): void
+    {
+        DB::transaction(function () use ($id_venta_carbon) {
+            $venta = DB::table('venta_carbon')
+                ->where('id', $id_venta_carbon)
+                ->lockForUpdate()
+                ->first();
+
+            if ($venta === null) {
+                throw new \RuntimeException('Venta de carbón no encontrada');
+            }
+
+            $cantCargas = (int) DB::table('carga_venta_carbon')
+                ->where('id_venta_carbon', $id_venta_carbon)
+                ->count();
+            if ($cantCargas > 0) {
+                throw new \RuntimeException(
+                    "No se puede eliminar la venta porque tiene {$cantCargas} carga(s) registrada(s). Elimina primero las cargas."
+                );
+            }
+
+            if (Schema::hasTable('liquidacion_venta_carbon')) {
+                $cantLiq = (int) DB::table('liquidacion_venta_carbon')
+                    ->where('id_venta_carbon', $id_venta_carbon)
+                    ->count();
+                if ($cantLiq > 0) {
+                    throw new \RuntimeException(
+                        "No se puede eliminar la venta porque tiene {$cantLiq} liquidación(es) registrada(s). Elimina primero las liquidaciones."
+                    );
+                }
+            }
+
+            if (Schema::hasTable('comprobante_venta_carbon')) {
+                $cantCmp = (int) DB::table('comprobante_venta_carbon')
+                    ->where('id_venta_carbon', $id_venta_carbon)
+                    ->count();
+                if ($cantCmp > 0) {
+                    throw new \RuntimeException(
+                        "No se puede eliminar la venta porque tiene {$cantCmp} comprobante(s) registrado(s)."
+                    );
+                }
+            }
+
+            if (Schema::hasTable('pago_venta_carbon')) {
+                $cantPagos = (int) DB::table('pago_venta_carbon')
+                    ->where('id_venta_carbon', $id_venta_carbon)
+                    ->count();
+                if ($cantPagos > 0) {
+                    throw new \RuntimeException(
+                        "No se puede eliminar la venta porque tiene {$cantPagos} pago(s) registrado(s)."
+                    );
+                }
+            }
+
+            DB::table('venta_carbon')->where('id', $id_venta_carbon)->delete();
+        });
+    }
+
+    /**
+     * Edita una carga de venta (bloquea si ya tiene liquidacion asociada).
+     * Si la carga ya tenia llegada confirmada y cambia `cantidad_toneladas`,
+     * ajusta `blending_carbon.stock_actual` y `kardex_carbon` en la misma transaccion.
+     *
+     * @param array<string, mixed> $d
+     */
+    public static function actualizar_carga(int $id_venta_carbon, int $id_carga_venta_carbon, array $d): void
+    {
+        DB::transaction(function () use ($id_venta_carbon, $id_carga_venta_carbon, $d) {
+            $venta = DB::table('venta_carbon')
+                ->where('id', $id_venta_carbon)
+                ->first();
+            if ($venta === null) {
+                throw new \RuntimeException('Venta de carbón no encontrada');
+            }
+
+            $carga = DB::table('carga_venta_carbon')
+                ->where('id', $id_carga_venta_carbon)
+                ->where('id_venta_carbon', $id_venta_carbon)
+                ->lockForUpdate()
+                ->first();
+
+            if ($carga === null) {
+                throw new \RuntimeException('La carga no pertenece a la venta indicada');
+            }
+
+            if (!empty($carga->id_liquidacion_venta_carbon)) {
+                throw new \RuntimeException(
+                    'No se puede editar la carga porque ya está incluida en una liquidación. Elimina primero la liquidación.'
+                );
+            }
+
+            $esEnCamino = $carga->estado === EstadoCargaVentaCarbon::EnCamino->value;
+            $viejaCantidad = round((float) $carga->cantidad_toneladas, 4);
+            $nuevaCantidad = array_key_exists('cantidad_toneladas', $d)
+                ? round((float) $d['cantidad_toneladas'], 4)
+                : $viejaCantidad;
+
+            $idBlending = (int) $carga->id_blending_carbon;
+
+            if ($esEnCamino) {
+                $nuevoBlending = array_key_exists('id_blending_carbon', $d) && (int) $d['id_blending_carbon'] > 0
+                    ? (int) $d['id_blending_carbon']
+                    : $idBlending;
+
+                $disponible = self::calcular_stock_disponible_blending(
+                    $nuevoBlending,
+                    (int) $venta->id_almacen_empresa_salida,
+                    $id_carga_venta_carbon
+                );
+                if ($nuevaCantidad > $disponible + 0.0001) {
+                    throw new \RuntimeException(
+                        'Stock insuficiente en el blending seleccionado (disponible: '
+                        . rtrim(rtrim(number_format($disponible, 2), '0'), '.') . ' TN)'
+                    );
+                }
+
+                $update = [
+                    'cantidad_toneladas' => $nuevaCantidad,
+                ];
+                if ($nuevoBlending !== $idBlending) {
+                    $blendingRow = DB::table('blending_carbon')->where('id', $nuevoBlending)->first();
+                    if ($blendingRow === null) {
+                        throw new \RuntimeException('El blending seleccionado no existe');
+                    }
+                    $update['id_blending_carbon'] = $nuevoBlending;
+                    $update['id_tipo_carbon'] = (int) $blendingRow->id_tipo_carbon;
+                }
+                foreach (['fecha_hora_salida', 'id_vehiculo_carbon', 'segunda_placa', 'porcentaje_ceniza'] as $campo) {
+                    if (array_key_exists($campo, $d)) {
+                        $update[$campo] = $d[$campo];
+                    }
+                }
+                DB::table('carga_venta_carbon')->where('id', $id_carga_venta_carbon)->update($update);
+                return;
+            }
+
+            // Carga ya confirmada: ajustar blending_carbon.stock_actual y kardex_carbon si cambia cantidad
+            $delta = round($nuevaCantidad - $viejaCantidad, 4);
+            if (abs($delta) > 0.0001 && $idBlending > 0) {
+                $blending = DB::table('blending_carbon')
+                    ->where('id', $idBlending)
+                    ->lockForUpdate()
+                    ->first();
+                if ($blending !== null) {
+                    $stockActual = (float) $blending->stock_actual;
+                    if ($delta > 0 && $stockActual + 0.0001 < $delta) {
+                        throw new \RuntimeException(
+                            'No hay stock suficiente en el blending ' . $blending->correlativo
+                            . ' para incrementar las toneladas (disponible: '
+                            . rtrim(rtrim(number_format($stockActual, 2), '0'), '.') . ' TN)'
+                        );
+                    }
+                    $nuevoStock = max(0.0, round($stockActual - $delta, 4));
+                    DB::table('blending_carbon')
+                        ->where('id', $idBlending)
+                        ->update(['stock_actual' => $nuevoStock]);
+
+                    if (self::kardex_tiene_carga_venta()) {
+                        DB::table('kardex_carbon')
+                            ->where('id_carga_venta_carbon', $id_carga_venta_carbon)
+                            ->update([
+                                'cantidad_movimiento' => $nuevaCantidad,
+                                'stock_resultante' => $nuevoStock,
+                            ]);
+                    }
+                }
+            }
+
+            $campos = [
+                'fecha_hora_salida',
+                'fecha_hora_ingreso',
+                'id_vehiculo_carbon',
+                'segunda_placa',
+                'guia_remitente',
+                'guia_transportista',
+                'codigo_ticket_balanza',
+                'cantidad_toneladas',
+                'porcentaje_ceniza',
+                'porcentaje_humedad',
+                'porcentaje_azufre',
+                'porcentaje_pizarra',
+                'observacion',
+            ];
+            $update = [];
+            foreach ($campos as $c) {
+                if (array_key_exists($c, $d)) {
+                    $update[$c] = $d[$c];
+                }
+            }
+            if (array_key_exists('fue_aceptado', $d)) {
+                $update['fue_aceptado'] = !empty($d['fue_aceptado']) ? 1 : 0;
+            }
+            if (!empty($update)) {
+                DB::table('carga_venta_carbon')->where('id', $id_carga_venta_carbon)->update($update);
+            }
+        });
+    }
+
+    /**
+     * Elimina una carga de venta (bloquea si ya pertenece a una liquidacion).
+     * Si la llegada ya estaba confirmada, devuelve el stock al blending y elimina
+     * su registro en kardex_carbon.
+     */
+    public static function eliminar_carga(int $id_venta_carbon, int $id_carga_venta_carbon): void
+    {
+        DB::transaction(function () use ($id_venta_carbon, $id_carga_venta_carbon) {
+            $carga = DB::table('carga_venta_carbon')
+                ->where('id', $id_carga_venta_carbon)
+                ->where('id_venta_carbon', $id_venta_carbon)
+                ->lockForUpdate()
+                ->first();
+
+            if ($carga === null) {
+                throw new \RuntimeException('La carga no pertenece a la venta indicada');
+            }
+
+            if (!empty($carga->id_liquidacion_venta_carbon)) {
+                throw new \RuntimeException(
+                    'No se puede eliminar la carga porque ya está incluida en una liquidación. Elimina primero la liquidación.'
+                );
+            }
+
+            $fueConfirmada = $carga->estado !== EstadoCargaVentaCarbon::EnCamino->value;
+            $cantidad = round((float) $carga->cantidad_toneladas, 4);
+            $idBlending = (int) $carga->id_blending_carbon;
+
+            if ($fueConfirmada && $idBlending > 0 && $cantidad > 0) {
+                $blending = DB::table('blending_carbon')
+                    ->where('id', $idBlending)
+                    ->lockForUpdate()
+                    ->first();
+                if ($blending !== null) {
+                    $nuevoStock = round((float) $blending->stock_actual + $cantidad, 4);
+                    DB::table('blending_carbon')
+                        ->where('id', $idBlending)
+                        ->update(['stock_actual' => $nuevoStock]);
+                }
+            }
+
+            if (self::kardex_tiene_carga_venta()) {
+                DB::table('kardex_carbon')
+                    ->where('id_carga_venta_carbon', $id_carga_venta_carbon)
+                    ->delete();
+            }
+
+            DB::table('carga_venta_carbon')
+                ->where('id', $id_carga_venta_carbon)
+                ->delete();
+        });
+    }
+
+    /**
      * Traduce un porcentaje de ceniza a la calidad de carbon que le
      * corresponde segun los rangos de `calidad_carbon`.
      *

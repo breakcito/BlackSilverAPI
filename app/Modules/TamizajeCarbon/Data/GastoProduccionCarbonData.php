@@ -315,4 +315,52 @@ class GastoProduccionCarbonData
 
         return $filas > 0;
     }
+
+    /**
+     * Actualiza un gasto de produccion existente.
+     *
+     * @param array<string, mixed> $d
+     */
+    public static function update_gasto(int $id_gasto, array $d): void
+    {
+        $datos = [
+            'id_proveedor' => isset($d['id_proveedor']) && (int) $d['id_proveedor'] > 0
+                ? (int) $d['id_proveedor']
+                : null,
+            'gasto' => (string) $d['gasto'],
+            'otro_gasto' => isset($d['otro_gasto']) && $d['otro_gasto'] !== ''
+                ? (string) $d['otro_gasto']
+                : null,
+            'descripcion' => isset($d['descripcion']) && $d['descripcion'] !== ''
+                ? (string) $d['descripcion']
+                : null,
+            'fecha' => (string) $d['fecha'],
+            'numero_reporte' => isset($d['numero_reporte']) && $d['numero_reporte'] !== ''
+                ? (string) $d['numero_reporte']
+                : null,
+            'hora_inicio' => isset($d['hora_inicio']) && $d['hora_inicio'] !== null && $d['hora_inicio'] !== ''
+                ? (string) $d['hora_inicio']
+                : null,
+            'hora_fin' => isset($d['hora_fin']) && $d['hora_fin'] !== null && $d['hora_fin'] !== ''
+                ? (string) $d['hora_fin']
+                : null,
+            'cantidad' => (float) ($d['cantidad'] ?? 0),
+            'precio_unitario' => (float) ($d['precio_unitario'] ?? 0),
+            'total' => (float) ($d['total'] ?? 0),
+        ];
+
+        DB::table('gasto_produccion_carbon')
+            ->where('id', $id_gasto)
+            ->update($datos);
+    }
+
+    /**
+     * Elimina fisicamente un gasto de produccion.
+     */
+    public static function delete_gasto(int $id_gasto): void
+    {
+        DB::table('gasto_produccion_carbon')
+            ->where('id', $id_gasto)
+            ->delete();
+    }
 }

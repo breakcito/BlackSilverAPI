@@ -105,6 +105,96 @@ class CompraCarbonComprobantesController
         );
     }
 
+    /**
+     * Actualiza un comprobante de proveedor.
+     */
+    public function actualizar_comprobante_proveedor(
+        Request $request,
+        int $id_compra_carbon,
+        int $id_comprobante_compra_carbon
+    ): JsonResponse {
+        $validator = Validator::make($request->all(), [
+            'codigo_comprobante' => 'required|string|max:64',
+            'fecha_emision' => 'required|date',
+            'observacion' => 'nullable|string|max:500',
+        ], [
+            'codigo_comprobante.required' => 'El código del comprobante es obligatorio',
+            'fecha_emision.required' => 'La fecha de emisión es obligatoria',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json(ApiResponse::error($validator->errors()->first()), 422);
+        }
+
+        return response()->json(
+            CompraCarbonPagosService::actualizar_comprobante_proveedor(
+                $id_compra_carbon,
+                $id_comprobante_compra_carbon,
+                $validator->validated()
+            )
+        );
+    }
+
+    /**
+     * Elimina un comprobante de proveedor (solo si no tiene pagos registrados).
+     */
+    public function eliminar_comprobante_proveedor(
+        int $id_compra_carbon,
+        int $id_comprobante_compra_carbon
+    ): JsonResponse {
+        return response()->json(
+            CompraCarbonPagosService::eliminar_comprobante_proveedor(
+                $id_compra_carbon,
+                $id_comprobante_compra_carbon
+            )
+        );
+    }
+
+    /**
+     * Actualiza un comprobante de transporte.
+     */
+    public function actualizar_comprobante_transporte(
+        Request $request,
+        int $id_compra_carbon,
+        int $id_comprobante_transporte_carbon
+    ): JsonResponse {
+        $validator = Validator::make($request->all(), [
+            'codigo_comprobante' => 'required|string|max:64',
+            'fecha_emision' => 'required|date',
+            'observacion' => 'nullable|string|max:500',
+        ], [
+            'codigo_comprobante.required' => 'El número de factura de transporte es obligatorio',
+            'fecha_emision.required' => 'La fecha de emisión es obligatoria',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json(ApiResponse::error($validator->errors()->first()), 422);
+        }
+
+        return response()->json(
+            CompraCarbonPagosService::actualizar_comprobante_transporte(
+                $id_compra_carbon,
+                $id_comprobante_transporte_carbon,
+                $validator->validated()
+            )
+        );
+    }
+
+    /**
+     * Elimina un comprobante de transporte (solo si no tiene pagos registrados).
+     */
+    public function eliminar_comprobante_transporte(
+        int $id_compra_carbon,
+        int $id_comprobante_transporte_carbon
+    ): JsonResponse {
+        return response()->json(
+            CompraCarbonPagosService::eliminar_comprobante_transporte(
+                $id_compra_carbon,
+                $id_comprobante_transporte_carbon
+            )
+        );
+    }
+
     private function normalizar_json_fields(Request $request): void
     {
         foreach (['ids_cargas', 'anticipos'] as $field) {

@@ -244,6 +244,16 @@ class TamizajeCarbonController
     }
 
     /**
+     * Elimina un zarandeo y revierte su efecto en stock_carbon y carga_compra_carbon.
+     */
+    public function eliminar_tamizaje(int $id_zarandeo_carbon): JsonResponse
+    {
+        return response()->json(
+            TamizajeCarbonService::eliminar_tamizaje($id_zarandeo_carbon)
+        );
+    }
+
+    /**
      * Lista los gastos de producción de un grupo.
      */
     public function get_gastos_grupo(int $id_grupo_gastos): JsonResponse
@@ -313,6 +323,16 @@ class TamizajeCarbonController
     }
 
     /**
+     * Elimina un grupo de gastos junto con sus zarandeos/blendings y gastos asociados.
+     */
+    public function eliminar_grupo_gastos(int $id_grupo_gastos): JsonResponse
+    {
+        return response()->json(
+            GrupoGastosService::eliminar_grupo($id_grupo_gastos)
+        );
+    }
+
+    /**
      * Registra un gasto de producción en un grupo.
      */
     public function registrar_gasto(Request $request): JsonResponse
@@ -350,6 +370,49 @@ class TamizajeCarbonController
 
         return response()->json(
             GastoProduccionCarbonService::registrar_gasto($request->all(), $idEmpleado)
+        );
+    }
+
+    /**
+     * Actualiza un gasto de produccion existente.
+     */
+    public function actualizar_gasto(Request $request, int $id_gasto): JsonResponse
+    {
+        $validator = Validator::make($request->all(), [
+            'gasto' => 'required|string|max:32',
+            'otro_gasto' => 'nullable|string|max:256',
+            'id_proveedor' => 'nullable|integer|min:1',
+            'descripcion' => 'nullable|string|max:512',
+            'fecha' => 'required|date',
+            'numero_reporte' => 'nullable|string|max:64',
+            'hora_inicio' => 'nullable|date_format:H:i',
+            'hora_fin' => 'nullable|date_format:H:i',
+            'cantidad' => 'required|numeric|min:0.01',
+            'precio_unitario' => 'required|numeric|min:0',
+        ], [
+            'gasto.required' => 'El tipo de gasto es obligatorio',
+            'fecha.required' => 'La fecha del gasto es obligatoria',
+            'cantidad.required' => 'La cantidad del gasto es obligatoria',
+            'cantidad.min' => 'La cantidad debe ser mayor a cero',
+            'precio_unitario.required' => 'El precio unitario es obligatorio',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json(ApiResponse::error($validator->errors()->first()), 422);
+        }
+
+        return response()->json(
+            GastoProduccionCarbonService::actualizar_gasto($id_gasto, $request->all())
+        );
+    }
+
+    /**
+     * Elimina un gasto de produccion existente.
+     */
+    public function eliminar_gasto(int $id_gasto): JsonResponse
+    {
+        return response()->json(
+            GastoProduccionCarbonService::eliminar_gasto($id_gasto)
         );
     }
 

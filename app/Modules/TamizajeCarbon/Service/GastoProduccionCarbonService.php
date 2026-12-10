@@ -187,6 +187,76 @@ class GastoProduccionCarbonService
     }
 
     /**
+     * Edita un gasto de produccion existente.
+     *
+     * @param array<string, mixed> $payload
+     */
+    public static function actualizar_gasto(int $id_gasto, array $payload): array
+    {
+        if (!GastoProduccionCarbonData::existe_gasto($id_gasto)) {
+            return ApiResponse::error('El gasto indicado no existe', 404);
+        }
+
+        $tipoGasto = TipoGastoZarandeo::tryFrom((string) ($payload['gasto'] ?? ''));
+        if ($tipoGasto === null) {
+            return ApiResponse::error('El tipo de gasto no es válido', 422);
+        }
+
+        $otroGasto = trim((string) ($payload['otro_gasto'] ?? ''));
+        if ($tipoGasto === TipoGastoZarandeo::Otro && $otroGasto === '') {
+            return ApiResponse::error('Debe describir el concepto del gasto', 422);
+        }
+
+        $cantidad = (float) ($payload['cantidad'] ?? 0);
+        if ($cantidad <= 0) {
+            return ApiResponse::error('La cantidad del gasto debe ser mayor a cero', 422);
+        }
+
+        $idProveedor = (int) ($payload['id_proveedor'] ?? 0);
+        if ($idProveedor > 0 && !GastoProduccionCarbonData::existe_proveedor($idProveedor)) {
+            return ApiResponse::error('El proveedor indicado no existe', 422);
+        }
+
+        $precioUnitario = (float) ($payload['precio_unitario'] ?? 0);
+        $total = round($cantidad * $precioUnitario, 2);
+
+        $horaInicio = trim((string) ($payload['hora_inicio'] ?? ''));
+        $horaFin = trim((string) ($payload['hora_fin'] ?? ''));
+
+        GastoProduccionCarbonData::update_gasto($id_gasto, [
+            'id_proveedor' => $idProveedor > 0 ? $idProveedor : null,
+            'gasto' => $tipoGasto->value,
+            'otro_gasto' => $otroGasto !== '' ? $otroGasto : null,
+            'descripcion' => $payload['descripcion'] ?? null,
+            'fecha' => (string) $payload['fecha'],
+            'numero_reporte' => $payload['numero_reporte'] ?? null,
+            'hora_inicio' => $horaInicio !== '' ? $horaInicio : null,
+            'hora_fin' => $horaFin !== '' ? $horaFin : null,
+            'cantidad' => $cantidad,
+            'precio_unitario' => $precioUnitario,
+            'total' => $total,
+        ]);
+
+        $actualizado = GastoProduccionCarbonData::get_gasto_by_id($id_gasto);
+
+        return ApiResponse::success($actualizado, 'Gasto de producción actualizado');
+    }
+
+    /**
+     * Elimina un gasto de produccion existente.
+     */
+    public static function eliminar_gasto(int $id_gasto): array
+    {
+        if (!GastoProduccionCarbonData::existe_gasto($id_gasto)) {
+            return ApiResponse::error('El gasto indicado no existe', 404);
+        }
+
+        GastoProduccionCarbonData::delete_gasto($id_gasto);
+
+        return ApiResponse::success(null, 'Gasto de producción eliminado');
+    }
+
+    /**
      * Deduce el tipo de operacion del payload: si viene un blending es
      * 'blending', si no es 'zarandeo'.
      */

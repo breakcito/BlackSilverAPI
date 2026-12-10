@@ -258,6 +258,20 @@ class TamizajeCarbonService
     }
 
     /**
+     * Elimina un zarandeo, revierte el stock de sus variantes/tipo origen y libera las cargas.
+     */
+    public static function eliminar_tamizaje(int $id_zarandeo): array
+    {
+        try {
+            TamizajeCarbonData::eliminar_zarandeo($id_zarandeo);
+
+            return ApiResponse::success(null, 'Zarandeo eliminado y stock revertido correctamente');
+        } catch (\Throwable $e) {
+            return ApiResponse::error($e->getMessage(), 422);
+        }
+    }
+
+    /**
      * Registra un nuevo zarandeo de carbón.
      * @param array<string, mixed> $payload
      * @param array<int, UploadedFile> $archivos

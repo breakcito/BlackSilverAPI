@@ -457,17 +457,653 @@ class CompraCarbonPagosData
      */
     private static function revisar_cierre_automatico_compra(int $idCompra): void
     {
-        $cargas = DB::table('carga_compra_carbon')->where('id_compra_carbon', $idCompra)->get();
-        if ($cargas->isEmpty()) {
-            return;
-        }
+        CompraCarbonData::recalcular_estado_compra($idCompra);
+    }
 
-        $todasPagadas = $cargas->every(fn($c) => $c->estado === EstadoCargaCompraCarbon::Pagado->value);
-        if ($todasPagadas) {
-            DB::table('compra_carbon')
-                ->where('id', $idCompra)
-                ->where('estado', '<>', EstadoCompraCarbon::Anulado->value)
-                ->update(['estado' => EstadoCompraCarbon::Pagado->value]);
+    /**
+     * Devuelve el monto retirado de cada transaccion a su anticipo_proveedor
+     * y elimina las transacciones.
+     *
+     * @param array<int, object> $transacciones
+     */
+    private static function restituir_anticipos_proveedor(array $transacciones): void
+    {
+        foreach ($transacciones as $t) {
+            $idAnt = (int) $t->id_anticipo_proveedor;
+            $monto = round((float) $t->monto_retirado, 2);
+
+            if ($monto > 0) {
+                $antDb = DB::table('anticipo_proveedor')->where('id', $idAnt)->lockForUpdate()->first();
+                if ($antDb !== null) {
+                    $saldoInicial = (float) $antDb->saldo_inicial;
+                    $nuevoSaldo = round((float) $antDb->saldo_actual + $monto, 2);
+                    if ($saldoInicial > 0 && $nuevoSaldo > $saldoInicial) {
+                        $nuevoSaldo = $saldoInicial;
+                    }
+                    $updateAnt = ['saldo_actual' => $nuevoSaldo];
+                    if ($antDb->estado !== 'Anulado') {
+                        $updateAnt['estado'] = $nuevoSaldo <= 0.001 ? 'Sin Saldo' : 'Con Saldo';
+                    }
+                    DB::table('anticipo_proveedor')->where('id', $idAnt)->update($updateAnt);
+                }
+            }
+
+            DB::table('transaccion_anticipo_proveedor')->where('id', (int) $t->id)->delete();
         }
+    }
+
+    /**
+     * Valida que la compra exista y no este Cerrada ni Anulada.
+     */
+    private static function validar_compra_modificable(int $idCompra): object
+    {
+        $compra = DB::table('compra_carbon')->where('id', $idCompra)->first();
+        if ($compra === null) {
+            throw new \RuntimeException('Compra de carbón no encontrada');
+        }
+        if (in_array($compra->estado, [EstadoCompraCarbon::Cerrado->value, EstadoCompraCarbon::Anulado->value], true)) {
+            throw new \RuntimeException("No se puede modificar una compra en estado '{$compra->estado}'");
+        }
+        return $compra;
+    }
+
+    /**
+     * Actualiza datos editables de un comprobante de proveedor.
+     *
+     * @param array<string, mixed> $d
+     */
+    public static function actualizar_comprobante_proveedor(int $idCompra, int $idComprobante, array $d): void
+    {
+        DB::transaction(function () use ($idCompra, $idComprobante, $d) {
+            self::validar_compra_modificable($idCompra);
+
+            $cmp = DB::table('comprobante_compra_carbon')
+                ->where('id', $idComprobante)
+                ->where('id_compra_carbon', $idCompra)
+                ->lockForUpdate()
+                ->first();
+
+            if ($cmp === null) {
+                throw new \RuntimeException('Comprobante del proveedor no encontrado');
+            }
+
+            $update = [];
+            if (array_key_exists('codigo_comprobante', $d)) {
+                $update['codigo_comprobante'] = (string) $d['codigo_comprobante'];
+            }
+            if (array_key_exists('fecha_emision', $d)) {
+                $update['fecha_emision'] = (string) $d['fecha_emision'];
+            }
+            if (array_key_exists('observacion', $d)) {
+                $update['observacion'] = $d['observacion'] !== '' ? $d['observacion'] : null;
+            }
+
+            if (!empty($update)) {
+                DB::table('comprobante_compra_carbon')
+                    ->where('id', $idComprobante)
+                    ->update($update);
+            }
+        });
+    }
+
+    /**
+     * Elimina un comprobante de proveedor si no tiene pagos asociados.
+     * Restituye los anticipos usados y desvincula las cargas.
+     */
+    public static function eliminar_comprobante_proveedor(int $idCompra, int $idComprobante): void
+    {
+        DB::transaction(function () use ($idCompra, $idComprobante) {
+            self::validar_compra_modificable($idCompra);
+
+            $cmp = DB::table('comprobante_compra_carbon')
+                ->where('id', $idComprobante)
+                ->where('id_compra_carbon', $idCompra)
+                ->lockForUpdate()
+                ->first();
+
+            if ($cmp === null) {
+                throw new \RuntimeException('Comprobante del proveedor no encontrado');
+            }
+
+            $cantPagos = (int) DB::table('pago_compra_carbon')
+                ->where('id_comprobante_compra_carbon', $idComprobante)
+                ->count();
+
+            if ($cantPagos > 0) {
+                throw new \RuntimeException(
+                    "No se puede eliminar el comprobante porque tiene {$cantPagos} pago(s) registrado(s). Elimina primero los pagos."
+                );
+            }
+
+            $transacciones = DB::table('transaccion_anticipo_proveedor')
+                ->where('id_comprobante_compra_carbon', $idComprobante)
+                ->get()
+                ->all();
+
+            self::restituir_anticipos_proveedor($transacciones);
+
+            DB::table('carga_compra_carbon')
+                ->where('id_comprobante_compra_carbon', $idComprobante)
+                ->update([
+                    'id_comprobante_compra_carbon' => null,
+                    'estado' => EstadoCargaCompraCarbon::EnLiquidacion->value,
+                ]);
+
+            DB::table('comprobante_compra_carbon')
+                ->where('id', $idComprobante)
+                ->delete();
+
+            CompraCarbonData::recalcular_estado_compra($idCompra);
+        });
+    }
+
+    /**
+     * Actualiza datos editables de un comprobante de transporte.
+     *
+     * @param array<string, mixed> $d
+     */
+    public static function actualizar_comprobante_transporte(int $idCompra, int $idComprobante, array $d): void
+    {
+        DB::transaction(function () use ($idCompra, $idComprobante, $d) {
+            self::validar_compra_modificable($idCompra);
+
+            $cmp = DB::table('comprobante_transporte_carbon')
+                ->where('id', $idComprobante)
+                ->where('id_compra_carbon', $idCompra)
+                ->lockForUpdate()
+                ->first();
+
+            if ($cmp === null) {
+                throw new \RuntimeException('Comprobante de transporte no encontrado');
+            }
+
+            $update = [];
+            if (array_key_exists('codigo_comprobante', $d)) {
+                $update['codigo_comprobante'] = (string) $d['codigo_comprobante'];
+            }
+            if (array_key_exists('fecha_emision', $d)) {
+                $update['fecha_emision'] = (string) $d['fecha_emision'];
+            }
+            if (array_key_exists('observacion', $d)) {
+                $update['observacion'] = $d['observacion'] !== '' ? $d['observacion'] : null;
+            }
+
+            if (!empty($update)) {
+                DB::table('comprobante_transporte_carbon')
+                    ->where('id', $idComprobante)
+                    ->update($update);
+            }
+        });
+    }
+
+    /**
+     * Elimina un comprobante de transporte si no tiene pagos asociados.
+     * Desvincula las cargas asociadas al comprobante.
+     */
+    public static function eliminar_comprobante_transporte(int $idCompra, int $idComprobante): void
+    {
+        DB::transaction(function () use ($idCompra, $idComprobante) {
+            self::validar_compra_modificable($idCompra);
+
+            $cmp = DB::table('comprobante_transporte_carbon')
+                ->where('id', $idComprobante)
+                ->where('id_compra_carbon', $idCompra)
+                ->lockForUpdate()
+                ->first();
+
+            if ($cmp === null) {
+                throw new \RuntimeException('Comprobante de transporte no encontrado');
+            }
+
+            $cantPagos = (int) DB::table('pago_transporte_carbon')
+                ->where('id_comprobante_transporte_carbon', $idComprobante)
+                ->count();
+
+            if ($cantPagos > 0) {
+                throw new \RuntimeException(
+                    "No se puede eliminar el comprobante de transporte porque tiene {$cantPagos} pago(s) registrado(s). Elimina primero los pagos."
+                );
+            }
+
+            DB::table('carga_compra_carbon')
+                ->where('id_comprobante_transporte_carbon', $idComprobante)
+                ->update(['id_comprobante_transporte_carbon' => null]);
+
+            DB::table('comprobante_transporte_carbon')
+                ->where('id', $idComprobante)
+                ->delete();
+        });
+    }
+
+    /**
+     * Edita un pago al proveedor y recalcula los avances y estados del comprobante y la compra.
+     *
+     * @param array<string, mixed> $d
+     */
+    public static function actualizar_pago_proveedor(int $idCompra, int $idPago, array $d): void
+    {
+        DB::transaction(function () use ($idCompra, $idPago, $d) {
+            self::validar_compra_modificable($idCompra);
+
+            $pago = DB::table('pago_compra_carbon')
+                ->where('id', $idPago)
+                ->where('id_compra_carbon', $idCompra)
+                ->lockForUpdate()
+                ->first();
+
+            if ($pago === null) {
+                throw new \RuntimeException('Pago al proveedor no encontrado');
+            }
+
+            $idComprobante = $pago->id_comprobante_compra_carbon ? (int) $pago->id_comprobante_compra_carbon : null;
+            $esDetraccion = array_key_exists('es_para_detraccion', $d)
+                ? !empty($d['es_para_detraccion'])
+                : !empty($pago->es_para_detraccion);
+            $montoPagado = array_key_exists('monto_pagado', $d)
+                ? round((float) $d['monto_pagado'], 2)
+                : round((float) $pago->monto_pagado, 2);
+
+            $medioPago = array_key_exists('medio_pago', $d)
+                ? (string) $d['medio_pago']
+                : (string) $pago->medio_pago;
+
+            if ($idComprobante !== null) {
+                $cmp = DB::table('comprobante_compra_carbon')
+                    ->where('id', $idComprobante)
+                    ->lockForUpdate()
+                    ->first();
+                if ($cmp === null) {
+                    throw new \RuntimeException('Comprobante asociado no encontrado');
+                }
+
+                $otrosPagos = DB::table('pago_compra_carbon')
+                    ->where('id_comprobante_compra_carbon', $idComprobante)
+                    ->where('id', '<>', $idPago)
+                    ->get();
+
+                $otrosNeto = 0.0;
+                $otrosDetr = 0.0;
+                foreach ($otrosPagos as $op) {
+                    if (!empty($op->es_para_detraccion)) {
+                        $otrosDetr += (float) $op->monto_pagado;
+                    } else {
+                        $otrosNeto += (float) $op->monto_pagado;
+                    }
+                }
+                $otrosNeto = round($otrosNeto, 2);
+                $otrosDetr = round($otrosDetr, 2);
+
+                $limite = $esDetraccion
+                    ? max(0.0, round((float) $cmp->monto_detraccion - $otrosDetr, 2))
+                    : max(0.0, round((float) $cmp->monto_neto - $otrosNeto, 2));
+
+                if (round($montoPagado - $limite, 2) > 0.01) {
+                    throw new \RuntimeException(
+                        'El monto a pagar supera el saldo disponible del comprobante (S/ ' . number_format($limite, 2) . ')'
+                    );
+                }
+
+                DB::table('pago_compra_carbon')
+                    ->where('id', $idPago)
+                    ->update([
+                        'id_cuenta_bancaria_empresa' => $medioPago === 'Efectivo'
+                            ? null
+                            : (isset($d['id_cuenta_bancaria_empresa']) && (int) $d['id_cuenta_bancaria_empresa'] > 0
+                                ? (int) $d['id_cuenta_bancaria_empresa']
+                                : $pago->id_cuenta_bancaria_empresa),
+                        'id_cuenta_bancaria_proveedor' => $medioPago === 'Efectivo'
+                            ? null
+                            : (isset($d['id_cuenta_bancaria_proveedor']) && (int) $d['id_cuenta_bancaria_proveedor'] > 0
+                                ? (int) $d['id_cuenta_bancaria_proveedor']
+                                : $pago->id_cuenta_bancaria_proveedor),
+                        'medio_pago' => $medioPago,
+                        'numero_operacion' => array_key_exists('numero_operacion', $d)
+                            ? ($d['numero_operacion'] !== '' ? $d['numero_operacion'] : null)
+                            : $pago->numero_operacion,
+                        'fecha_hora_pago' => array_key_exists('fecha_hora_pago', $d)
+                            ? (string) $d['fecha_hora_pago']
+                            : (string) $pago->fecha_hora_pago,
+                        'es_para_detraccion' => $esDetraccion ? 1 : 0,
+                        'monto_pagado' => $montoPagado,
+                        'observacion' => array_key_exists('observacion', $d)
+                            ? ($d['observacion'] !== '' ? $d['observacion'] : null)
+                            : $pago->observacion,
+                    ]);
+
+                $nuevoAvanceNeto = round($otrosNeto + ($esDetraccion ? 0.0 : $montoPagado), 2);
+                $nuevoAvanceDetr = round($otrosDetr + ($esDetraccion ? $montoPagado : 0.0), 2);
+
+                $estadoCmp = EstadoComprobanteCarbon::resolver(
+                    totalNeto: (float) $cmp->monto_neto,
+                    montoDetraccion: (float) $cmp->monto_detraccion,
+                    netoPagado: $nuevoAvanceNeto,
+                    detraccionPagada: $nuevoAvanceDetr
+                );
+
+                DB::table('comprobante_compra_carbon')
+                    ->where('id', $idComprobante)
+                    ->update([
+                        'avance_pago_neto' => $nuevoAvanceNeto,
+                        'avance_pago_detraccion' => $nuevoAvanceDetr,
+                        'estado' => $estadoCmp->value,
+                    ]);
+
+                DB::table('carga_compra_carbon')
+                    ->where('id_comprobante_compra_carbon', $idComprobante)
+                    ->update([
+                        'estado' => $estadoCmp === EstadoComprobanteCarbon::Pagado
+                            ? EstadoCargaCompraCarbon::Pagado->value
+                            : EstadoCargaCompraCarbon::EnLiquidacion->value,
+                    ]);
+            } else {
+                $totalAnticipos = (float) DB::table('transaccion_anticipo_proveedor')
+                    ->where('id_pago_compra_carbon', $idPago)
+                    ->sum('monto_retirado');
+                $totalCargas = (float) DB::table('carga_compra_carbon')
+                    ->where('id_pago_compra_carbon', $idPago)
+                    ->sum('neto_a_pagar');
+                $totalCargas = round($totalCargas, 2);
+
+                if ($totalCargas > 0 && round($montoPagado + $totalAnticipos - $totalCargas, 2) > 0.01) {
+                    throw new \RuntimeException(
+                        'El monto a pagar más los anticipos aplicados supera el importe de las cargas asociadas (S/ ' . number_format($totalCargas, 2) . ')'
+                    );
+                }
+
+                DB::table('pago_compra_carbon')
+                    ->where('id', $idPago)
+                    ->update([
+                        'id_cuenta_bancaria_empresa' => $medioPago === 'Efectivo'
+                            ? null
+                            : (isset($d['id_cuenta_bancaria_empresa']) && (int) $d['id_cuenta_bancaria_empresa'] > 0
+                                ? (int) $d['id_cuenta_bancaria_empresa']
+                                : $pago->id_cuenta_bancaria_empresa),
+                        'id_cuenta_bancaria_proveedor' => $medioPago === 'Efectivo'
+                            ? null
+                            : (isset($d['id_cuenta_bancaria_proveedor']) && (int) $d['id_cuenta_bancaria_proveedor'] > 0
+                                ? (int) $d['id_cuenta_bancaria_proveedor']
+                                : $pago->id_cuenta_bancaria_proveedor),
+                        'medio_pago' => $medioPago,
+                        'numero_operacion' => array_key_exists('numero_operacion', $d)
+                            ? ($d['numero_operacion'] !== '' ? $d['numero_operacion'] : null)
+                            : $pago->numero_operacion,
+                        'fecha_hora_pago' => array_key_exists('fecha_hora_pago', $d)
+                            ? (string) $d['fecha_hora_pago']
+                            : (string) $pago->fecha_hora_pago,
+                        'monto_pagado' => $montoPagado,
+                        'observacion' => array_key_exists('observacion', $d)
+                            ? ($d['observacion'] !== '' ? $d['observacion'] : null)
+                            : $pago->observacion,
+                    ]);
+            }
+
+            CompraCarbonData::recalcular_estado_compra($idCompra);
+        });
+    }
+
+    /**
+     * Elimina un pago al proveedor.
+     * - Si pertenece a un comprobante: recalcula avances y estado del comprobante y de sus cargas.
+     * - Si es pago directo (sin IGV): restituye anticipos aplicados y libera las cargas asociadas.
+     */
+    public static function eliminar_pago_proveedor(int $idCompra, int $idPago): void
+    {
+        DB::transaction(function () use ($idCompra, $idPago) {
+            self::validar_compra_modificable($idCompra);
+
+            $pago = DB::table('pago_compra_carbon')
+                ->where('id', $idPago)
+                ->where('id_compra_carbon', $idCompra)
+                ->lockForUpdate()
+                ->first();
+
+            if ($pago === null) {
+                throw new \RuntimeException('Pago al proveedor no encontrado');
+            }
+
+            $idComprobante = $pago->id_comprobante_compra_carbon ? (int) $pago->id_comprobante_compra_carbon : null;
+
+            if ($idComprobante !== null) {
+                $cmp = DB::table('comprobante_compra_carbon')
+                    ->where('id', $idComprobante)
+                    ->lockForUpdate()
+                    ->first();
+
+                DB::table('pago_compra_carbon')->where('id', $idPago)->delete();
+
+                if ($cmp !== null) {
+                    $restantes = DB::table('pago_compra_carbon')
+                        ->where('id_comprobante_compra_carbon', $idComprobante)
+                        ->get();
+
+                    $avanceNeto = 0.0;
+                    $avanceDetr = 0.0;
+                    foreach ($restantes as $r) {
+                        if (!empty($r->es_para_detraccion)) {
+                            $avanceDetr += (float) $r->monto_pagado;
+                        } else {
+                            $avanceNeto += (float) $r->monto_pagado;
+                        }
+                    }
+                    $avanceNeto = round($avanceNeto, 2);
+                    $avanceDetr = round($avanceDetr, 2);
+
+                    $estadoCmp = EstadoComprobanteCarbon::resolver(
+                        totalNeto: (float) $cmp->monto_neto,
+                        montoDetraccion: (float) $cmp->monto_detraccion,
+                        netoPagado: $avanceNeto,
+                        detraccionPagada: $avanceDetr
+                    );
+
+                    DB::table('comprobante_compra_carbon')
+                        ->where('id', $idComprobante)
+                        ->update([
+                            'avance_pago_neto' => $avanceNeto,
+                            'avance_pago_detraccion' => $avanceDetr,
+                            'estado' => $estadoCmp->value,
+                        ]);
+
+                    DB::table('carga_compra_carbon')
+                        ->where('id_comprobante_compra_carbon', $idComprobante)
+                        ->update([
+                            'estado' => $estadoCmp === EstadoComprobanteCarbon::Pagado
+                                ? EstadoCargaCompraCarbon::Pagado->value
+                                : EstadoCargaCompraCarbon::EnLiquidacion->value,
+                        ]);
+                }
+            } else {
+                $transacciones = DB::table('transaccion_anticipo_proveedor')
+                    ->where('id_pago_compra_carbon', $idPago)
+                    ->get()
+                    ->all();
+
+                self::restituir_anticipos_proveedor($transacciones);
+
+                DB::table('carga_compra_carbon')
+                    ->where('id_pago_compra_carbon', $idPago)
+                    ->update([
+                        'id_pago_compra_carbon' => null,
+                        'estado' => EstadoCargaCompraCarbon::EnLiquidacion->value,
+                    ]);
+
+                DB::table('pago_compra_carbon')->where('id', $idPago)->delete();
+            }
+
+            CompraCarbonData::recalcular_estado_compra($idCompra);
+        });
+    }
+
+    /**
+     * Edita un pago de transporte y recalcula los avances y estado del comprobante de flete.
+     *
+     * @param array<string, mixed> $d
+     */
+    public static function actualizar_pago_transporte(int $idCompra, int $idPago, array $d): void
+    {
+        DB::transaction(function () use ($idCompra, $idPago, $d) {
+            self::validar_compra_modificable($idCompra);
+
+            $pago = DB::table('pago_transporte_carbon')
+                ->where('id', $idPago)
+                ->where('id_compra_carbon', $idCompra)
+                ->lockForUpdate()
+                ->first();
+
+            if ($pago === null) {
+                throw new \RuntimeException('Pago de transporte no encontrado');
+            }
+
+            $idComprobante = (int) $pago->id_comprobante_transporte_carbon;
+            $cmp = DB::table('comprobante_transporte_carbon')
+                ->where('id', $idComprobante)
+                ->lockForUpdate()
+                ->first();
+            if ($cmp === null) {
+                throw new \RuntimeException('Comprobante de transporte asociado no encontrado');
+            }
+
+            $esDetraccion = array_key_exists('es_para_detraccion', $d)
+                ? !empty($d['es_para_detraccion'])
+                : !empty($pago->es_para_detraccion);
+            $montoPagado = array_key_exists('monto_pagado', $d)
+                ? round((float) $d['monto_pagado'], 2)
+                : round((float) $pago->monto_pagado, 2);
+            $medioPago = array_key_exists('medio_pago', $d)
+                ? (string) $d['medio_pago']
+                : (string) $pago->medio_pago;
+
+            $otrosPagos = DB::table('pago_transporte_carbon')
+                ->where('id_comprobante_transporte_carbon', $idComprobante)
+                ->where('id', '<>', $idPago)
+                ->get();
+
+            $otrosNeto = 0.0;
+            $otrosDetr = 0.0;
+            foreach ($otrosPagos as $op) {
+                if (!empty($op->es_para_detraccion)) {
+                    $otrosDetr += (float) $op->monto_pagado;
+                } else {
+                    $otrosNeto += (float) $op->monto_pagado;
+                }
+            }
+            $otrosNeto = round($otrosNeto, 2);
+            $otrosDetr = round($otrosDetr, 2);
+
+            $limite = $esDetraccion
+                ? max(0.0, round((float) $cmp->monto_detraccion - $otrosDetr, 2))
+                : max(0.0, round((float) $cmp->monto_neto - $otrosNeto, 2));
+
+            if (round($montoPagado - $limite, 2) > 0.01) {
+                throw new \RuntimeException(
+                    'El monto a pagar supera el saldo disponible del comprobante de transporte (S/ ' . number_format($limite, 2) . ')'
+                );
+            }
+
+            DB::table('pago_transporte_carbon')
+                ->where('id', $idPago)
+                ->update([
+                    'id_cuenta_bancaria_empresa' => $medioPago === 'Efectivo'
+                        ? null
+                        : (isset($d['id_cuenta_bancaria_empresa']) && (int) $d['id_cuenta_bancaria_empresa'] > 0
+                            ? (int) $d['id_cuenta_bancaria_empresa']
+                            : $pago->id_cuenta_bancaria_empresa),
+                    'id_cuenta_bancaria_transportista' => $medioPago === 'Efectivo'
+                        ? null
+                        : (array_key_exists('id_cuenta_bancaria_transportista', $d)
+                            ? ((int) $d['id_cuenta_bancaria_transportista'] > 0 ? (int) $d['id_cuenta_bancaria_transportista'] : null)
+                            : $pago->id_cuenta_bancaria_transportista),
+                    'medio_pago' => $medioPago,
+                    'numero_operacion' => array_key_exists('numero_operacion', $d)
+                        ? ($d['numero_operacion'] !== '' ? $d['numero_operacion'] : null)
+                        : $pago->numero_operacion,
+                    'fecha_hora_pago' => array_key_exists('fecha_hora_pago', $d)
+                        ? (string) $d['fecha_hora_pago']
+                        : (string) $pago->fecha_hora_pago,
+                    'es_para_detraccion' => $esDetraccion ? 1 : 0,
+                    'monto_pagado' => $montoPagado,
+                    'observacion' => array_key_exists('observacion', $d)
+                        ? ($d['observacion'] !== '' ? $d['observacion'] : null)
+                        : $pago->observacion,
+                ]);
+
+            $nuevoAvanceNeto = round($otrosNeto + ($esDetraccion ? 0.0 : $montoPagado), 2);
+            $nuevoAvanceDetr = round($otrosDetr + ($esDetraccion ? $montoPagado : 0.0), 2);
+
+            $estadoCmp = EstadoComprobanteCarbon::resolver(
+                totalNeto: (float) $cmp->monto_neto,
+                montoDetraccion: (float) $cmp->monto_detraccion,
+                netoPagado: $nuevoAvanceNeto,
+                detraccionPagada: $nuevoAvanceDetr
+            );
+
+            DB::table('comprobante_transporte_carbon')
+                ->where('id', $idComprobante)
+                ->update([
+                    'avance_pago_neto' => $nuevoAvanceNeto,
+                    'avance_pago_detraccion' => $nuevoAvanceDetr,
+                    'estado' => $estadoCmp->value,
+                ]);
+        });
+    }
+
+    /**
+     * Elimina un pago de transporte y recalcula los avances y estado del comprobante de flete.
+     */
+    public static function eliminar_pago_transporte(int $idCompra, int $idPago): void
+    {
+        DB::transaction(function () use ($idCompra, $idPago) {
+            self::validar_compra_modificable($idCompra);
+
+            $pago = DB::table('pago_transporte_carbon')
+                ->where('id', $idPago)
+                ->where('id_compra_carbon', $idCompra)
+                ->lockForUpdate()
+                ->first();
+
+            if ($pago === null) {
+                throw new \RuntimeException('Pago de transporte no encontrado');
+            }
+
+            $idComprobante = (int) $pago->id_comprobante_transporte_carbon;
+            $cmp = DB::table('comprobante_transporte_carbon')
+                ->where('id', $idComprobante)
+                ->lockForUpdate()
+                ->first();
+
+            DB::table('pago_transporte_carbon')->where('id', $idPago)->delete();
+
+            if ($cmp !== null) {
+                $restantes = DB::table('pago_transporte_carbon')
+                    ->where('id_comprobante_transporte_carbon', $idComprobante)
+                    ->get();
+
+                $avanceNeto = 0.0;
+                $avanceDetr = 0.0;
+                foreach ($restantes as $r) {
+                    if (!empty($r->es_para_detraccion)) {
+                        $avanceDetr += (float) $r->monto_pagado;
+                    } else {
+                        $avanceNeto += (float) $r->monto_pagado;
+                    }
+                }
+                $avanceNeto = round($avanceNeto, 2);
+                $avanceDetr = round($avanceDetr, 2);
+
+                $estadoCmp = EstadoComprobanteCarbon::resolver(
+                    totalNeto: (float) $cmp->monto_neto,
+                    montoDetraccion: (float) $cmp->monto_detraccion,
+                    netoPagado: $avanceNeto,
+                    detraccionPagada: $avanceDetr
+                );
+
+                DB::table('comprobante_transporte_carbon')
+                    ->where('id', $idComprobante)
+                    ->update([
+                        'avance_pago_neto' => $avanceNeto,
+                        'avance_pago_detraccion' => $avanceDetr,
+                        'estado' => $estadoCmp->value,
+                    ]);
+            }
+        });
     }
 }

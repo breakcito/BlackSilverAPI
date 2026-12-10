@@ -68,6 +68,21 @@ class GrupoGastosService
     }
 
     /**
+     * Elimina un grupo de gastos junto con sus zarandeos/blendings y gastos asociados,
+     * revirtiendo el stock correspondiente.
+     */
+    public static function eliminar_grupo(int $id_grupo_gastos): array
+    {
+        try {
+            GrupoGastosData::eliminar_grupo($id_grupo_gastos);
+
+            return ApiResponse::success(null, 'Grupo eliminado y stocks revertidos correctamente');
+        } catch (\Throwable $e) {
+            return ApiResponse::error($e->getMessage(), 422);
+        }
+    }
+
+    /**
      * Verifica que las operaciones existan, sean del tipo esperado y no
      * pertenezcan ya a otro grupo.
      *

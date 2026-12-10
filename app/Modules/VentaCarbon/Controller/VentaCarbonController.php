@@ -242,6 +242,93 @@ class VentaCarbonController
     }
 
     /**
+     * Actualiza la cabecera de una venta de carbon.
+     */
+    public function actualizar_venta(Request $request, int $id_venta_carbon): JsonResponse
+    {
+        $validator = Validator::make($request->all(), [
+            'id_empresa' => 'nullable|integer|min:1',
+            'id_cliente' => 'nullable|integer|min:1',
+            'id_cliente_destino' => 'nullable|integer|min:1',
+            'id_almacen_empresa_salida' => 'nullable|integer|min:1',
+            'id_almacen_cliente_llegada' => 'nullable|integer|min:1',
+            'porcentaje_igv' => 'nullable|numeric|min:0|max:100',
+            'porcentaje_detraccion' => 'nullable|numeric|min:0|max:100',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json(ApiResponse::error($validator->errors()->first()), 422);
+        }
+
+        return response()->json(
+            VentaCarbonService::actualizar_venta($id_venta_carbon, $validator->validated())
+        );
+    }
+
+    /**
+     * Elimina una venta de carbon si no tiene cargas ni registros dependientes.
+     */
+    public function eliminar_venta(int $id_venta_carbon): JsonResponse
+    {
+        return response()->json(
+            VentaCarbonService::eliminar_venta($id_venta_carbon)
+        );
+    }
+
+    /**
+     * Actualiza una carga de venta (bloquea si ya tiene liquidacion).
+     */
+    public function actualizar_carga(
+        Request $request,
+        int $id_venta_carbon,
+        int $id_carga_venta_carbon
+    ): JsonResponse {
+        $validator = Validator::make($request->all(), [
+            'id_blending_carbon' => 'nullable|integer|min:1',
+            'cantidad_toneladas' => 'required|numeric|min:0.0001',
+            'fecha_hora_salida' => 'nullable|string|max:30',
+            'fecha_hora_ingreso' => 'nullable|string|max:30',
+            'id_vehiculo_carbon' => 'nullable|integer|min:1',
+            'segunda_placa' => 'nullable|string|max:20',
+            'guia_remitente' => 'nullable|string|max:128',
+            'guia_transportista' => 'nullable|string|max:128',
+            'codigo_ticket_balanza' => 'nullable|string|max:128',
+            'porcentaje_ceniza' => 'nullable|numeric|min:0|max:100',
+            'porcentaje_humedad' => 'nullable|numeric|min:0|max:100',
+            'porcentaje_azufre' => 'nullable|numeric|min:0|max:100',
+            'porcentaje_pizarra' => 'nullable|numeric|min:0|max:100',
+            'fue_aceptado' => 'nullable|boolean',
+            'observacion' => 'nullable|string|max:512',
+        ], [
+            'cantidad_toneladas.required' => 'La cantidad de toneladas es obligatoria',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json(ApiResponse::error($validator->errors()->first()), 422);
+        }
+
+        return response()->json(
+            VentaCarbonService::actualizar_carga(
+                $id_venta_carbon,
+                $id_carga_venta_carbon,
+                $validator->validated()
+            )
+        );
+    }
+
+    /**
+     * Elimina una carga de venta (bloquea si ya tiene liquidacion).
+     */
+    public function eliminar_carga(
+        int $id_venta_carbon,
+        int $id_carga_venta_carbon
+    ): JsonResponse {
+        return response()->json(
+            VentaCarbonService::eliminar_carga($id_venta_carbon, $id_carga_venta_carbon)
+        );
+    }
+
+    /**
      * Obtiene el id del empleado autenticado.
      */
     private function id_empleado(Request $request): ?int

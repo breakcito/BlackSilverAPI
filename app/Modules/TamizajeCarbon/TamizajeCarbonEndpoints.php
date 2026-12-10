@@ -11,7 +11,8 @@ Route::middleware('auth.jwt.custom')->group(function () {
     Route::prefix('tamizaje-carbon')->controller(TamizajeCarbonController::class)->group(function () {
         Route::get('/', 'get_tamizajes');
         Route::post('/', 'registrar_tamizaje');
-        Route::put('/{id_zarandeo_carbon}', 'actualizar_tamizaje');
+        Route::put('/{id_zarandeo_carbon}', 'actualizar_tamizaje')->whereNumber('id_zarandeo_carbon');
+        Route::delete('/{id_zarandeo_carbon}', 'eliminar_tamizaje')->whereNumber('id_zarandeo_carbon');
         Route::get('stocks', 'get_stocks');
         Route::put('stocks/{id_stock_carbon}', 'actualizar_stock');
         Route::get('grupos-cargas', 'get_grupos_cargas');
@@ -20,6 +21,7 @@ Route::middleware('auth.jwt.custom')->group(function () {
         // blendings de una misma operacion para registrarle los gastos.
         Route::get('grupos-gastos', 'get_grupos_gastos');
         Route::post('grupos-gastos', 'crear_grupo_gastos');
+        Route::delete('grupos-gastos/{id_grupo_gastos}', 'eliminar_grupo_gastos');
 
         // Gastos de produccion: cuelgan de un grupo (de zarandeo o de blending).
         Route::get('gastos/grupo/{id_grupo_gastos}', 'get_gastos_grupo');
@@ -29,6 +31,8 @@ Route::middleware('auth.jwt.custom')->group(function () {
         Route::get('gastos/exportar/grupo/{id_grupo_gastos}', 'get_gastos_exportar_grupo');
 
         Route::post('gastos', 'registrar_gasto');
+        Route::put('gastos/{id_gasto}', 'actualizar_gasto');
+        Route::delete('gastos/{id_gasto}', 'eliminar_gasto');
 
         // Confirmacion del pago de un gasto.
         Route::post('gastos/{id_gasto}/pagar', 'confirmar_pago_gasto');
@@ -45,6 +49,7 @@ Route::middleware('auth.jwt.custom')->group(function () {
 
         Route::get('blendings/{id_blending_carbon}', 'get_blending');
         Route::put('blendings/{id_blending_carbon}', 'actualizar_blending');
+        Route::delete('blendings/{id_blending_carbon}', 'eliminar_blending');
         Route::post('blendings/{id_blending_carbon}/detalles', 'agregar_detalles');
 
         // Evidencias del blending (ver, agregar y quitar archivos).

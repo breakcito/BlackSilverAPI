@@ -230,4 +230,144 @@ class CompraCarbonPagosService
             return ApiResponse::error($e->getMessage());
         }
     }
+
+    /**
+     * Actualiza un comprobante de proveedor.
+     *
+     * @param array<string, mixed> $payload
+     */
+    public static function actualizar_comprobante_proveedor(
+        int $id_compra_carbon,
+        int $id_comprobante,
+        array $payload
+    ): array {
+        try {
+            CompraCarbonPagosData::actualizar_comprobante_proveedor($id_compra_carbon, $id_comprobante, $payload);
+            $detalle = CompraCarbonData::get_compra_con_detalles($id_compra_carbon);
+
+            return ApiResponse::success($detalle, 'Comprobante del proveedor actualizado correctamente');
+        } catch (\Throwable $e) {
+            return ApiResponse::error($e->getMessage(), 422);
+        }
+    }
+
+    /**
+     * Elimina un comprobante de proveedor si no tiene pagos.
+     */
+    public static function eliminar_comprobante_proveedor(int $id_compra_carbon, int $id_comprobante): array
+    {
+        try {
+            CompraCarbonPagosData::eliminar_comprobante_proveedor($id_compra_carbon, $id_comprobante);
+            $detalle = CompraCarbonData::get_compra_con_detalles($id_compra_carbon);
+
+            return ApiResponse::success($detalle, 'Comprobante del proveedor eliminado correctamente');
+        } catch (\Throwable $e) {
+            return ApiResponse::error($e->getMessage(), 422);
+        }
+    }
+
+    /**
+     * Actualiza un comprobante de transporte.
+     *
+     * @param array<string, mixed> $payload
+     */
+    public static function actualizar_comprobante_transporte(
+        int $id_compra_carbon,
+        int $id_comprobante,
+        array $payload
+    ): array {
+        try {
+            CompraCarbonPagosData::actualizar_comprobante_transporte($id_compra_carbon, $id_comprobante, $payload);
+            $detalle = CompraCarbonData::get_compra_con_detalles($id_compra_carbon);
+
+            return ApiResponse::success($detalle, 'Comprobante de transporte actualizado correctamente');
+        } catch (\Throwable $e) {
+            return ApiResponse::error($e->getMessage(), 422);
+        }
+    }
+
+    /**
+     * Elimina un comprobante de transporte si no tiene pagos.
+     */
+    public static function eliminar_comprobante_transporte(int $id_compra_carbon, int $id_comprobante): array
+    {
+        try {
+            CompraCarbonPagosData::eliminar_comprobante_transporte($id_compra_carbon, $id_comprobante);
+            $detalle = CompraCarbonData::get_compra_con_detalles($id_compra_carbon);
+
+            return ApiResponse::success($detalle, 'Comprobante de transporte eliminado correctamente');
+        } catch (\Throwable $e) {
+            return ApiResponse::error($e->getMessage(), 422);
+        }
+    }
+
+    /**
+     * Actualiza un pago al proveedor y recalcula avances/estados.
+     *
+     * @param array<string, mixed> $payload
+     */
+    public static function actualizar_pago_proveedor(
+        int $id_compra_carbon,
+        int $id_pago,
+        array $payload
+    ): array {
+        try {
+            CompraCarbonPagosData::actualizar_pago_proveedor($id_compra_carbon, $id_pago, $payload);
+            $detalle = CompraCarbonData::get_compra_con_detalles($id_compra_carbon);
+
+            return ApiResponse::success($detalle, 'Pago al proveedor actualizado correctamente');
+        } catch (\Throwable $e) {
+            return ApiResponse::error($e->getMessage(), 422);
+        }
+    }
+
+    /**
+     * Elimina un pago al proveedor y recalcula avances/estados.
+     */
+    public static function eliminar_pago_proveedor(int $id_compra_carbon, int $id_pago): array
+    {
+        try {
+            CompraCarbonPagosData::eliminar_pago_proveedor($id_compra_carbon, $id_pago);
+            $detalle = CompraCarbonData::get_compra_con_detalles($id_compra_carbon);
+
+            return ApiResponse::success($detalle, 'Pago al proveedor eliminado correctamente');
+        } catch (\Throwable $e) {
+            return ApiResponse::error($e->getMessage(), 422);
+        }
+    }
+
+    /**
+     * Actualiza un pago de transporte y recalcula avances/estados.
+     *
+     * @param array<string, mixed> $payload
+     */
+    public static function actualizar_pago_transporte(
+        int $id_compra_carbon,
+        int $id_pago,
+        array $payload
+    ): array {
+        try {
+            CompraCarbonPagosData::actualizar_pago_transporte($id_compra_carbon, $id_pago, $payload);
+            $detalle = CompraCarbonData::get_compra_con_detalles($id_compra_carbon);
+
+            return ApiResponse::success($detalle, 'Pago de transporte actualizado correctamente');
+        } catch (\Throwable $e) {
+            return ApiResponse::error($e->getMessage(), 422);
+        }
+    }
+
+    /**
+     * Elimina un pago de transporte y recalcula avances/estados.
+     */
+    public static function eliminar_pago_transporte(int $id_compra_carbon, int $id_pago): array
+    {
+        try {
+            CompraCarbonPagosData::eliminar_pago_transporte($id_compra_carbon, $id_pago);
+            $detalle = CompraCarbonData::get_compra_con_detalles($id_compra_carbon);
+
+            return ApiResponse::success($detalle, 'Pago de transporte eliminado correctamente');
+        } catch (\Throwable $e) {
+            return ApiResponse::error($e->getMessage(), 422);
+        }
+    }
 }

@@ -272,4 +272,24 @@ class CompraCarbonController
             CompraCarbonService::anular_compra($id_compra_carbon, $idEmpleado)
         );
     }
+
+    /**
+     * Elimina una compra de carbón (solo si no tiene cargas ni registros dependientes).
+     */
+    public function eliminar_compra(int $id_compra_carbon): JsonResponse
+    {
+        return response()->json(
+            CompraCarbonService::eliminar_compra($id_compra_carbon)
+        );
+    }
+
+    /**
+     * Elimina una carga individual de una compra de carbón.
+     */
+    public function eliminar_carga(int $id_compra_carbon, int $id_carga_compra_carbon): JsonResponse
+    {
+        return response()->json(
+            CompraCarbonService::eliminar_carga($id_compra_carbon, $id_carga_compra_carbon)
+        );
+    }
 }

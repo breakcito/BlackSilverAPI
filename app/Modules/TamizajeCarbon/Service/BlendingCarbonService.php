@@ -216,6 +216,21 @@ class BlendingCarbonService
     }
 
     /**
+     * Elimina un blending y devuelve el stock tomado a stock_carbon.
+     * Bloquea si el blending ya tiene cargas despachadas en Venta de Carbon.
+     */
+    public static function eliminar_blending(int $id_blending): array
+    {
+        try {
+            BlendingCarbonData::eliminar_blending($id_blending);
+
+            return ApiResponse::success(null, 'Blending eliminado y stock devuelto correctamente');
+        } catch (\Throwable $e) {
+            return ApiResponse::error($e->getMessage(), 422);
+        }
+    }
+
+    /**
      * Agrega mas stock tomado a un blending ya registrado.
      *
      * @param array<string, mixed> $payload

@@ -317,6 +317,116 @@ class VentaCarbonPagosService
     }
 
     /**
+     * Elimina una liquidacion de venta si no tiene comprobante registrado.
+     */
+    public static function eliminar_liquidacion(int $id_venta_carbon, int $id_liquidacion): array
+    {
+        try {
+            VentaCarbonPagosData::eliminar_liquidacion($id_venta_carbon, $id_liquidacion);
+            $venta = VentaCarbonData::get_venta_por_id($id_venta_carbon);
+
+            return ApiResponse::success($venta, 'Liquidación eliminada correctamente');
+        } catch (\Throwable $e) {
+            return ApiResponse::error($e->getMessage(), 422);
+        }
+    }
+
+    /**
+     * Actualiza un comprobante de venta.
+     *
+     * @param array<string, mixed> $payload
+     */
+    public static function actualizar_comprobante(
+        int $id_venta_carbon,
+        int $id_comprobante,
+        array $payload
+    ): array {
+        try {
+            VentaCarbonPagosData::actualizar_comprobante($id_venta_carbon, $id_comprobante, $payload);
+            $venta = VentaCarbonData::get_venta_por_id($id_venta_carbon);
+
+            return ApiResponse::success($venta, 'Comprobante actualizado correctamente');
+        } catch (\Throwable $e) {
+            return ApiResponse::error($e->getMessage(), 422);
+        }
+    }
+
+    /**
+     * Elimina un comprobante de venta si no tiene pagos registrados.
+     */
+    public static function eliminar_comprobante(int $id_venta_carbon, int $id_comprobante): array
+    {
+        try {
+            VentaCarbonPagosData::eliminar_comprobante($id_venta_carbon, $id_comprobante);
+            $venta = VentaCarbonData::get_venta_por_id($id_venta_carbon);
+
+            return ApiResponse::success($venta, 'Comprobante eliminado correctamente');
+        } catch (\Throwable $e) {
+            return ApiResponse::error($e->getMessage(), 422);
+        }
+    }
+
+    /**
+     * Actualiza un pago de cliente sobre un comprobante y recalcula avances/estados.
+     *
+     * @param array<string, mixed> $payload
+     */
+    public static function actualizar_pago(
+        int $id_venta_carbon,
+        int $id_comprobante,
+        int $id_pago,
+        array $payload
+    ): array {
+        $medioPago = MedioPagoVentaCarbon::tryFrom((string) ($payload['medio_pago'] ?? ''));
+        if ($medioPago === null) {
+            return ApiResponse::error('El medio de pago no es válido', 422);
+        }
+
+        $numeroOperacion = trim((string) ($payload['numero_operacion'] ?? ''));
+        if ($medioPago->exige_numero_operacion() && $numeroOperacion === '') {
+            return ApiResponse::error(
+                'El número de operación es obligatorio para transferencias y depósitos',
+                422
+            );
+        }
+
+        try {
+            VentaCarbonPagosData::actualizar_pago($id_venta_carbon, $id_comprobante, $id_pago, [
+                'id_cuenta_bancaria_empresa' => $payload['id_cuenta_bancaria_empresa'] ?? null,
+                'medio_pago' => $medioPago->value,
+                'numero_operacion' => $numeroOperacion,
+                'fecha_hora_pago' => (string) $payload['fecha_hora_pago'],
+                'es_para_detraccion' => $payload['es_para_detraccion'] ?? false,
+                'monto_pagado' => (float) $payload['monto_pagado'],
+                'observacion' => $payload['observacion'] ?? null,
+            ]);
+            $venta = VentaCarbonData::get_venta_por_id($id_venta_carbon);
+
+            return ApiResponse::success($venta, 'Pago actualizado correctamente');
+        } catch (\Throwable $e) {
+            return ApiResponse::error($e->getMessage(), 422);
+        }
+    }
+
+    /**
+     * Elimina un pago de cliente sobre un comprobante y recalcula avances/estados.
+     */
+    public static function eliminar_pago(
+        int $id_venta_carbon,
+        int $id_comprobante,
+        int $id_pago
+    ): array {
+        try {
+            VentaCarbonPagosData::eliminar_pago($id_venta_carbon, $id_comprobante, $id_pago);
+            $venta = VentaCarbonData::get_venta_por_id($id_venta_carbon);
+
+            return ApiResponse::success($venta, 'Pago eliminado correctamente');
+        } catch (\Throwable $e) {
+            return ApiResponse::error($e->getMessage(), 422);
+        }
+    }
+
+    /**
      * Busca la liquidacion dentro del arbol de la venta.
      */
     private static function buscar_liquidacion(object $venta, int $id_liquidacion): ?object

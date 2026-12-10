@@ -270,6 +270,124 @@ class VentaCarbonPagosController
     }
 
     /**
+     * Elimina una liquidacion si no tiene comprobante registrado.
+     */
+    public function eliminar_liquidacion(
+        int $id_venta_carbon,
+        int $id_liquidacion_venta_carbon
+    ): JsonResponse {
+        return response()->json(
+            VentaCarbonPagosService::eliminar_liquidacion(
+                $id_venta_carbon,
+                $id_liquidacion_venta_carbon
+            )
+        );
+    }
+
+    /**
+     * Actualiza un comprobante de venta.
+     */
+    public function actualizar_comprobante(
+        Request $request,
+        int $id_venta_carbon,
+        int $id_comprobante_venta_carbon
+    ): JsonResponse {
+        $validator = Validator::make($request->all(), [
+            'codigo_comprobante' => 'required|string|max:128',
+            'fecha_emision' => 'required|date',
+            'observacion' => 'nullable|string|max:512',
+        ], [
+            'codigo_comprobante.required' => 'El código del comprobante es obligatorio',
+            'fecha_emision.required' => 'La fecha de emisión es obligatoria',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json(ApiResponse::error($validator->errors()->first()), 422);
+        }
+
+        return response()->json(
+            VentaCarbonPagosService::actualizar_comprobante(
+                $id_venta_carbon,
+                $id_comprobante_venta_carbon,
+                $validator->validated()
+            )
+        );
+    }
+
+    /**
+     * Elimina un comprobante de venta si no tiene pagos registrados.
+     */
+    public function eliminar_comprobante(
+        int $id_venta_carbon,
+        int $id_comprobante_venta_carbon
+    ): JsonResponse {
+        return response()->json(
+            VentaCarbonPagosService::eliminar_comprobante(
+                $id_venta_carbon,
+                $id_comprobante_venta_carbon
+            )
+        );
+    }
+
+    /**
+     * Actualiza un pago de cliente sobre un comprobante.
+     */
+    public function actualizar_pago(
+        Request $request,
+        int $id_venta_carbon,
+        int $id_comprobante_venta_carbon,
+        int $id_pago_venta_carbon
+    ): JsonResponse {
+        if ($request->has('es_para_detraccion')) {
+            $request->merge(['es_para_detraccion' => $request->boolean('es_para_detraccion')]);
+        }
+
+        $validator = Validator::make($request->all(), [
+            'id_cuenta_bancaria_empresa' => 'nullable|integer|min:1',
+            'medio_pago' => 'required|string|in:' . implode(',', MedioPagoVentaCarbon::valores()),
+            'numero_operacion' => 'nullable|string|max:64',
+            'fecha_hora_pago' => 'required|string|max:30',
+            'es_para_detraccion' => 'nullable|boolean',
+            'monto_pagado' => 'required|numeric|min:0.01',
+            'observacion' => 'nullable|string|max:512',
+        ], [
+            'medio_pago.required' => 'Debe indicar el medio de pago',
+            'fecha_hora_pago.required' => 'La fecha y hora del pago es obligatoria',
+            'monto_pagado.required' => 'El monto pagado es obligatorio',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json(ApiResponse::error($validator->errors()->first()), 422);
+        }
+
+        return response()->json(
+            VentaCarbonPagosService::actualizar_pago(
+                $id_venta_carbon,
+                $id_comprobante_venta_carbon,
+                $id_pago_venta_carbon,
+                $validator->validated()
+            )
+        );
+    }
+
+    /**
+     * Elimina un pago de cliente sobre un comprobante.
+     */
+    public function eliminar_pago(
+        int $id_venta_carbon,
+        int $id_comprobante_venta_carbon,
+        int $id_pago_venta_carbon
+    ): JsonResponse {
+        return response()->json(
+            VentaCarbonPagosService::eliminar_pago(
+                $id_venta_carbon,
+                $id_comprobante_venta_carbon,
+                $id_pago_venta_carbon
+            )
+        );
+    }
+
+    /**
      * Obtiene el id del empleado autenticado.
      */
     private function id_empleado(Request $request): ?int

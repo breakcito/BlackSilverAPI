@@ -219,6 +219,72 @@ class VentaCarbonService
     }
 
     /**
+     * Actualiza la cabecera de una venta de carbon.
+     *
+     * @param array<string, mixed> $payload
+     */
+    public static function actualizar_venta(int $id_venta_carbon, array $payload): array
+    {
+        try {
+            VentaCarbonData::actualizar_venta($id_venta_carbon, $payload);
+            $venta = VentaCarbonData::get_venta_por_id($id_venta_carbon);
+
+            return ApiResponse::success($venta, 'Venta de carbón actualizada correctamente');
+        } catch (\Throwable $e) {
+            return ApiResponse::error($e->getMessage(), 422);
+        }
+    }
+
+    /**
+     * Elimina una venta de carbon si no tiene cargas ni registros dependientes.
+     */
+    public static function eliminar_venta(int $id_venta_carbon): array
+    {
+        try {
+            VentaCarbonData::eliminar_venta($id_venta_carbon);
+
+            return ApiResponse::success(null, 'Venta de carbón eliminada correctamente');
+        } catch (\Throwable $e) {
+            return ApiResponse::error($e->getMessage(), 422);
+        }
+    }
+
+    /**
+     * Edita una carga de venta (bloquea si ya tiene liquidacion).
+     *
+     * @param array<string, mixed> $payload
+     */
+    public static function actualizar_carga(
+        int $id_venta_carbon,
+        int $id_carga_venta_carbon,
+        array $payload
+    ): array {
+        try {
+            VentaCarbonData::actualizar_carga($id_venta_carbon, $id_carga_venta_carbon, $payload);
+            $venta = VentaCarbonData::get_venta_por_id($id_venta_carbon);
+
+            return ApiResponse::success($venta, 'Carga de venta actualizada correctamente');
+        } catch (\Throwable $e) {
+            return ApiResponse::error($e->getMessage(), 422);
+        }
+    }
+
+    /**
+     * Elimina una carga de venta (bloquea si ya tiene liquidacion).
+     */
+    public static function eliminar_carga(int $id_venta_carbon, int $id_carga_venta_carbon): array
+    {
+        try {
+            VentaCarbonData::eliminar_carga($id_venta_carbon, $id_carga_venta_carbon);
+            $venta = VentaCarbonData::get_venta_por_id($id_venta_carbon);
+
+            return ApiResponse::success($venta, 'Carga de venta eliminada correctamente');
+        } catch (\Throwable $e) {
+            return ApiResponse::error($e->getMessage(), 422);
+        }
+    }
+
+    /**
      * Blendings despachables desde un almacen de salida.
      *
      * Cada uno trae su stock ya descontando lo que salio y sigue en camino.

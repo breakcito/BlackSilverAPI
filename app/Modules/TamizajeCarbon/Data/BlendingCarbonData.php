@@ -374,10 +374,14 @@ class BlendingCarbonData
                 $cantidadTotal += $cantidad;
             }
 
+            $totalDespachado = (float) DB::table('carga_venta_carbon')
+                ->where('id_blending_carbon', $idBlending)
+                ->sum('cantidad_toneladas');
+
             $actualizaciones = [
                 'id_tipo_carbon' => (int) $d['id_tipo_carbon'],
                 'porcentaje_ceniza' => round((float) $d['porcentaje_ceniza'], 4),
-                'stock_actual' => $cantidadTotal,
+                'stock_actual' => max(0.0, round($cantidadTotal - $totalDespachado, 4)),
                 'fecha_hora_blending' => (string) ($d['fecha_hora_blending'] ?? now()->toDateTimeString()),
             ];
 
@@ -394,6 +398,79 @@ class BlendingCarbonData
             DB::table('blending_carbon')
                 ->where('id', $idBlending)
                 ->update($actualizaciones);
+        });
+    }
+
+    /**
+     * Elimina un blending, devolviendo al stock_carbon las toneladas tomadas.
+     * Bloquea si el blending ya tiene cargas despachadas en Venta de Carbon.
+     *
+     * @param bool $ignorarGrupoGastos Si es true, no valida si era el ultimo miembro
+     *   del grupo (usado al eliminar el grupo completo).
+     */
+    public static function eliminar_blending(int $idBlending, bool $ignorarGrupoGastos = false): void
+    {
+        DB::transaction(function () use ($idBlending, $ignorarGrupoGastos) {
+            $blending = DB::table('blending_carbon')
+                ->where('id', $idBlending)
+                ->lockForUpdate()
+                ->first();
+
+            if ($blending === null) {
+                throw new \RuntimeException('El blending indicado no existe');
+            }
+
+            $cargasVenta = (int) DB::table('carga_venta_carbon')
+                ->where('id_blending_carbon', $idBlending)
+                ->count();
+
+            if ($cargasVenta > 0) {
+                throw new \RuntimeException(
+                    "No se puede eliminar el blending {$blending->correlativo} porque tiene {$cargasVenta} carga(s) despachada(s) en Ventas de Carbón. Elimina primero esas cargas de venta."
+                );
+            }
+
+            $idGrupo = $blending->id_grupo_gastos ? (int) $blending->id_grupo_gastos : null;
+            if (!$ignorarGrupoGastos && $idGrupo !== null) {
+                $otrosMiembros = (int) DB::table('blending_carbon')
+                    ->where('id_grupo_gastos', $idGrupo)
+                    ->where('id', '<>', $idBlending)
+                    ->count();
+                $gastosGrupo = (int) DB::table('gasto_produccion_carbon')
+                    ->where('id_grupo_gastos', $idGrupo)
+                    ->count();
+
+                if ($otrosMiembros === 0 && $gastosGrupo > 0) {
+                    throw new \RuntimeException(
+                        "Este blending es el único del grupo y tiene {$gastosGrupo} gasto(s) registrado(s). Elimina los gastos o elimina el grupo completo."
+                    );
+                }
+            }
+
+            $detalles = self::get_detalles($idBlending);
+            foreach ($detalles as $det) {
+                $cantidad = round((float) $det->cantidad_tomada, 4);
+                if ($cantidad > 0) {
+                    self::ajustar_stock_carbon((int) $det->id_stock_carbon, $cantidad);
+                }
+            }
+
+            DB::table('detalle_blending_carbon')
+                ->where('id_blending_carbon', $idBlending)
+                ->delete();
+
+            DB::table('blending_carbon')
+                ->where('id', $idBlending)
+                ->delete();
+
+            if (!$ignorarGrupoGastos && $idGrupo !== null) {
+                $quedanMiembros = (int) DB::table('blending_carbon')
+                    ->where('id_grupo_gastos', $idGrupo)
+                    ->count();
+                if ($quedanMiembros === 0) {
+                    DB::table('grupo_gastos')->where('id', $idGrupo)->delete();
+                }
+            }
         });
     }
 

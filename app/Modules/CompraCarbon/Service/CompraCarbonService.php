@@ -372,6 +372,133 @@ class CompraCarbonService
     }
 
     /**
+     * Elimina una orden de compra de carbón si no tiene cargas ni registros dependientes.
+     */
+    public static function eliminar_compra(int $id_compra_carbon): array
+    {
+        try {
+            return DB::transaction(function () use ($id_compra_carbon) {
+                $compra = CompraCarbonData::get_compra_by_id($id_compra_carbon);
+                if ($compra === null) {
+                    return ApiResponse::error('Compra de carbón no encontrada', 404);
+                }
+
+                $deps = CompraCarbonData::contar_dependencias_compra($id_compra_carbon);
+                if ($deps['cargas'] > 0) {
+                    return ApiResponse::error(
+                        "No se puede eliminar la compra porque tiene {$deps['cargas']} carga(s) registrada(s). Elimina primero las cargas.",
+                        422,
+                    );
+                }
+                if ($deps['comprobantes_proveedor'] > 0 || $deps['comprobantes_transporte'] > 0) {
+                    return ApiResponse::error(
+                        'No se puede eliminar la compra porque tiene comprobantes registrados. Elimina primero los comprobantes.',
+                        422,
+                    );
+                }
+                if ($deps['pagos_proveedor'] > 0 || $deps['pagos_transporte'] > 0) {
+                    return ApiResponse::error(
+                        'No se puede eliminar la compra porque tiene pagos registrados. Elimina primero los pagos.',
+                        422,
+                    );
+                }
+                if ($deps['anticipos'] > 0) {
+                    return ApiResponse::error(
+                        'No se puede eliminar la compra porque tiene anticipos aplicados.',
+                        422,
+                    );
+                }
+
+                CompraCarbonData::eliminar_compra($id_compra_carbon);
+
+                return ApiResponse::success(null, 'Compra de carbón eliminada correctamente');
+            });
+        } catch (\Throwable $e) {
+            return ApiResponse::error('Error al eliminar la compra: ' . $e->getMessage(), 500);
+        }
+    }
+
+    /**
+     * Elimina una carga individual de una compra de carbón.
+     * Bloquea si la carga ya fue zarandeada o tiene comprobante/pago asociado.
+     * Al eliminar, revierte el stock en stock_carbon y elimina el registro de kardex_carbon.
+     */
+    public static function eliminar_carga(int $id_compra_carbon, int $id_carga_compra_carbon): array
+    {
+        try {
+            return DB::transaction(function () use ($id_compra_carbon, $id_carga_compra_carbon) {
+                $compra = CompraCarbonData::get_compra_by_id($id_compra_carbon);
+                if ($compra === null) {
+                    return ApiResponse::error('Compra de carbón no encontrada', 404);
+                }
+                if (in_array($compra->estado, [EstadoCompraCarbon::Cerrado->value, EstadoCompraCarbon::Anulado->value], true)) {
+                    return ApiResponse::error(
+                        "No se pueden eliminar cargas de una compra en estado '{$compra->estado}'",
+                        422,
+                    );
+                }
+
+                $carga = CompraCarbonData::get_carga_by_id($id_carga_compra_carbon);
+                if ($carga === null) {
+                    return ApiResponse::error('Carga no encontrada', 404);
+                }
+                if ((int) $carga->id_compra_carbon !== $id_compra_carbon) {
+                    return ApiResponse::error('La carga no pertenece a la compra indicada', 422);
+                }
+
+                if (!empty($carga->id_zarandeo_carbon)) {
+                    return ApiResponse::error(
+                        'No se puede eliminar la carga porque ya fue zarandeada. Elimina primero el zarandeo asociado.',
+                        422,
+                    );
+                }
+                if (!empty($carga->id_comprobante_compra_carbon)) {
+                    return ApiResponse::error(
+                        'No se puede eliminar la carga porque ya está asociada a un comprobante del proveedor. Elimina primero el comprobante.',
+                        422,
+                    );
+                }
+                if (!empty($carga->id_comprobante_transporte_carbon)) {
+                    return ApiResponse::error(
+                        'No se puede eliminar la carga porque ya está asociada a un comprobante de transporte. Elimina primero el comprobante.',
+                        422,
+                    );
+                }
+                if (!empty($carga->id_pago_compra_carbon)) {
+                    return ApiResponse::error(
+                        'No se puede eliminar la carga porque ya tiene un pago directo asociado. Elimina primero el pago.',
+                        422,
+                    );
+                }
+
+                $idAlmacen = $carga->id_almacen_empresa_llegada ? (int) $carga->id_almacen_empresa_llegada : null;
+                $cantidad = (float) $carga->cantidad;
+
+                if ($idAlmacen !== null && $cantidad > 0) {
+                    CompraCarbonData::eliminar_kardex_y_revertir_stock_carga(
+                        idAlmacen: $idAlmacen,
+                        idTipoCarbon: (int) $carga->id_tipo_carbon,
+                        calidad: $carga->calidad !== null ? (string) $carga->calidad : null,
+                        idCarga: $id_carga_compra_carbon,
+                        cantidad: $cantidad,
+                    );
+                } else {
+                    CompraCarbonData::eliminar_kardex_carga($id_carga_compra_carbon);
+                }
+
+                CompraCarbonData::eliminar_carga($id_carga_compra_carbon);
+                CompraCarbonData::recalcular_estado_compra($id_compra_carbon);
+
+                $detalle = CompraCarbonData::get_compra_con_detalles($id_compra_carbon);
+
+                return ApiResponse::success($detalle, 'Carga eliminada correctamente');
+            });
+        } catch (\Throwable $e) {
+            return ApiResponse::error('Error al eliminar la carga: ' . $e->getMessage(), 500);
+        }
+    }
+
+    /**
      * Anula una orden de compra de carbón.
      */
     public static function anular_compra(int $id_compra_carbon, int $id_empleado): array
@@ -438,8 +565,14 @@ class CompraCarbonService
                     return ApiResponse::error('La carga no pertenece a la compra indicada', 422);
                 }
 
-                // Reglas de inmutabilidad: si ya esta asociada a comprobante /
+                // Reglas de inmutabilidad: si ya esta zarandeada o asociada a comprobante /
                 // pago / comprobante de flete, no se puede editar.
+                if (!empty($carga->id_zarandeo_carbon)) {
+                    return ApiResponse::error(
+                        'La carga ya fue zarandeada; no se puede editar',
+                        422,
+                    );
+                }
                 if (!empty($carga->id_comprobante_compra_carbon)
                     || !empty($carga->id_pago_compra_carbon)
                     || !empty($carga->id_comprobante_transporte_carbon)
@@ -536,17 +669,12 @@ class CompraCarbonService
                     || !$stockAplicaNuevo;
 
                 if ($stockAplicadoOriginal && $cambioStock) {
-                    // El movimiento compensatorio usa el MISMO valor que el
-                    // ingreso que revierte: el total que tenia la carga.
-                    $costoTotalViejo = (float) $carga->total;
-                    CompraCarbonData::revertir_stock_ingreso_carga(
+                    CompraCarbonData::eliminar_kardex_y_revertir_stock_carga(
                         idAlmacen: $viejoAlmacen,
                         idTipoCarbon: $viejoTipo,
                         calidad: $viejaCalidad,
                         idCarga: $id_carga_compra_carbon,
                         cantidad: $viejaCantidad,
-                        costoTotal: $costoTotalViejo,
-                        fechaHoraMovimiento: $nuevaFechaHora,
                     );
                 }
 

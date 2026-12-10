@@ -10,7 +10,6 @@ use App\Modules\TipoCarbon\Data\CalidadCarbonData;
 use App\Shared\Enums\CompraCarbon\EstadoCargaCompraCarbon;
 use App\Shared\Enums\CompraCarbon\EstadoCompraCarbon;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 
 class CompraCarbonData
 {
@@ -270,13 +269,8 @@ class CompraCarbonData
             $cabecera->ficha_tecnica = self::decode_json($cabecera->ficha_tecnica ?? null);
         }
 
-        $hasColCompTrans = Schema::hasColumn('carga_compra_carbon', 'id_comprobante_transporte_carbon');
-        $colCompTrans = $hasColCompTrans
-            ? "c.id_comprobante_transporte_carbon,\n                com_tr.codigo_comprobante AS comprobante_transporte_codigo,\n                com_tr.fecha_emision AS comprobante_transporte_fecha_emision,"
-            : "NULL AS id_comprobante_transporte_carbon,\n                NULL AS comprobante_transporte_codigo,\n                NULL AS comprobante_transporte_fecha_emision,";
-        $joinCompTrans = $hasColCompTrans
-            ? "LEFT JOIN comprobante_transporte_carbon com_tr ON com_tr.id = c.id_comprobante_transporte_carbon"
-            : "";
+        $colCompTrans = "c.id_comprobante_transporte_carbon,\n                com_tr.codigo_comprobante AS comprobante_transporte_codigo,\n                com_tr.fecha_emision AS comprobante_transporte_fecha_emision,";
+        $joinCompTrans = "LEFT JOIN comprobante_transporte_carbon com_tr ON com_tr.id = c.id_comprobante_transporte_carbon";
 
         $sqlCargas = '
             SELECT
@@ -308,6 +302,7 @@ class CompraCarbonData
                 ' . $colCompTrans . '
                 c.id_comprobante_compra_carbon,
                 com_pr.codigo_comprobante AS comprobante_compra_codigo,
+                c.id_zarandeo_carbon,
                 c.id_pago_compra_carbon,
                 p_dir.numero_operacion AS pago_directo_numero_operacion,
                 c.tipo_despacho,
@@ -687,6 +682,9 @@ class CompraCarbonData
             'id_tarifa_carbon' => isset($data['id_tarifa_carbon']) && (int) $data['id_tarifa_carbon'] > 0
                 ? (int) $data['id_tarifa_carbon']
                 : null,
+            'id_cuenta_proveedor' => isset($data['id_cuenta_proveedor']) && (int) $data['id_cuenta_proveedor'] > 0
+                ? (int) $data['id_cuenta_proveedor']
+                : null,
             'correlativo' => (string) $data['correlativo'],
             'numero_correlativo' => (int) $data['numero_correlativo'],
             'aplica_igv' => $aplica_igv,
@@ -708,12 +706,6 @@ class CompraCarbonData
             'created_at' => (string) ($data['created_at'] ?? now()->toDateTimeString()),
             'estado' => EstadoCompraCarbon::Preliminar->value,
         ];
-
-        if (Schema::hasColumn('compra_carbon', 'id_cuenta_proveedor')) {
-            $payload['id_cuenta_proveedor'] = isset($data['id_cuenta_proveedor']) && (int) $data['id_cuenta_proveedor'] > 0
-                ? (int) $data['id_cuenta_proveedor']
-                : null;
-        }
 
         return CompraCarbon::insertGetId($payload);
     }
@@ -838,11 +830,8 @@ class CompraCarbonData
                     'created_at' => now()->toDateTimeString(),
                     'estado' => EstadoCargaCompraCarbon::EnLiquidacion->value,
                     'calidad' => $nombreCalidad,
+                    'id_comprobante_transporte_carbon' => null,
                 ];
-
-                if (Schema::hasColumn('carga_compra_carbon', 'id_comprobante_transporte_carbon')) {
-                    $cargaDataToInsert['id_comprobante_transporte_carbon'] = null;
-                }
 
                 $idCarga = CargaCompraCarbon::insertGetId($cargaDataToInsert);
 
@@ -995,6 +984,126 @@ class CompraCarbonData
             'costo_total' => $costoTotal,
             'created_at' => now()->toDateTimeString(),
         ]);
+    }
+
+    /**
+     * Revierte el stock ingresado por una carga y elimina sus registros en kardex_carbon.
+     */
+    public static function eliminar_kardex_y_revertir_stock_carga(
+        int $idAlmacen,
+        int $idTipoCarbon,
+        ?string $calidad,
+        int $idCarga,
+        float $cantidad
+    ): void {
+        $stock = DB::table('stock_carbon')
+            ->where('id_almacen', $idAlmacen)
+            ->where('id_tipo_carbon', $idTipoCarbon)
+            ->where(function ($q) use ($calidad) {
+                $calidad === null
+                    ? $q->whereNull('calidad')
+                    : $q->where('calidad', $calidad);
+            })
+            ->lockForUpdate()
+            ->first();
+
+        if ($stock !== null) {
+            $stockAnterior = (float) $stock->stock_actual;
+            $stockResultante = max(0.0, round($stockAnterior - $cantidad, 4));
+            DB::table('stock_carbon')
+                ->where('id', $stock->id)
+                ->update(['stock_actual' => $stockResultante]);
+        }
+
+        DB::table('kardex_carbon')
+            ->where('id_carga_compra_carbon', $idCarga)
+            ->delete();
+    }
+
+    /**
+     * Elimina cualquier registro en kardex_carbon asociado a una carga de compra.
+     */
+    public static function eliminar_kardex_carga(int $idCarga): void
+    {
+        DB::table('kardex_carbon')
+            ->where('id_carga_compra_carbon', $idCarga)
+            ->delete();
+    }
+
+    /**
+     * Elimina fisicamente una carga de compra de carbon.
+     */
+    public static function eliminar_carga(int $id_carga_compra_carbon): void
+    {
+        DB::table('carga_compra_carbon')
+            ->where('id', $id_carga_compra_carbon)
+            ->delete();
+    }
+
+    /**
+     * Recalcula el estado de la compra segun sus cargas actuales.
+     * No modifica compras Anuladas ni Cerradas.
+     */
+    public static function recalcular_estado_compra(int $id_compra_carbon): void
+    {
+        $compra = DB::table('compra_carbon')->where('id', $id_compra_carbon)->first();
+        if ($compra === null) {
+            return;
+        }
+        if (in_array($compra->estado, [EstadoCompraCarbon::Anulado->value, EstadoCompraCarbon::Cerrado->value], true)) {
+            return;
+        }
+
+        $cargas = DB::table('carga_compra_carbon')
+            ->where('id_compra_carbon', $id_compra_carbon)
+            ->get();
+
+        if ($cargas->isEmpty()) {
+            $nuevoEstado = EstadoCompraCarbon::Preliminar->value;
+        } else {
+            $todasPagadas = $cargas->every(fn ($c) => $c->estado === EstadoCargaCompraCarbon::Pagado->value);
+            $nuevoEstado = $todasPagadas
+                ? EstadoCompraCarbon::Pagado->value
+                : EstadoCompraCarbon::EnLiquidacion->value;
+        }
+
+        DB::table('compra_carbon')
+            ->where('id', $id_compra_carbon)
+            ->update(['estado' => $nuevoEstado]);
+    }
+
+    /**
+     * Cuenta dependencias activas de una compra para validar su eliminacion.
+     *
+     * @return array{
+     *   cargas: int,
+     *   comprobantes_proveedor: int,
+     *   comprobantes_transporte: int,
+     *   pagos_proveedor: int,
+     *   pagos_transporte: int,
+     *   anticipos: int
+     * }
+     */
+    public static function contar_dependencias_compra(int $id_compra_carbon): array
+    {
+        return [
+            'cargas' => (int) DB::table('carga_compra_carbon')->where('id_compra_carbon', $id_compra_carbon)->count(),
+            'comprobantes_proveedor' => (int) DB::table('comprobante_compra_carbon')->where('id_compra_carbon', $id_compra_carbon)->count(),
+            'comprobantes_transporte' => (int) DB::table('comprobante_transporte_carbon')->where('id_compra_carbon', $id_compra_carbon)->count(),
+            'pagos_proveedor' => (int) DB::table('pago_compra_carbon')->where('id_compra_carbon', $id_compra_carbon)->count(),
+            'pagos_transporte' => (int) DB::table('pago_transporte_carbon')->where('id_compra_carbon', $id_compra_carbon)->count(),
+            'anticipos' => (int) DB::table('transaccion_anticipo_proveedor')->where('id_compra_carbon', $id_compra_carbon)->count(),
+        ];
+    }
+
+    /**
+     * Elimina fisicamente una compra de carbon (sin dependencias).
+     */
+    public static function eliminar_compra(int $id_compra_carbon): void
+    {
+        DB::table('compra_carbon')
+            ->where('id', $id_compra_carbon)
+            ->delete();
     }
 
     /**
@@ -1400,10 +1509,12 @@ class CompraCarbonData
                 c.id_almacen_empresa_llegada,
                 c.cantidad,
                 c.precio_unitario,
+                c.total,
                 c.estado,
                 c.id_comprobante_compra_carbon,
                 c.id_pago_compra_carbon,
                 c.id_comprobante_transporte_carbon,
+                c.id_zarandeo_carbon,
                 c.fecha_hora_ingreso,
                 c.porcentaje_ceniza,
                 c.calidad,

@@ -619,6 +619,92 @@ class TamizajeCarbonData
     }
 
     /**
+     * Revierte el stock de un zarandeo, desvincula sus cargas de compra y
+     * elimina sus variantes y la fila de zarandeo.
+     *
+     * @param bool $ignorarGrupoGastos Si es true, no valida si era el ultimo miembro
+     *   del grupo (usado al eliminar el grupo completo).
+     */
+    public static function eliminar_zarandeo(int $id_zarandeo, bool $ignorarGrupoGastos = false): void
+    {
+        DB::transaction(function () use ($id_zarandeo, $ignorarGrupoGastos) {
+            $zarandeo = DB::table('zarandeo_carbon')
+                ->where('id', $id_zarandeo)
+                ->lockForUpdate()
+                ->first();
+
+            if ($zarandeo === null) {
+                throw new \RuntimeException('El zarandeo indicado no existe');
+            }
+
+            $idGrupo = $zarandeo->id_grupo_gastos ? (int) $zarandeo->id_grupo_gastos : null;
+            if (!$ignorarGrupoGastos && $idGrupo !== null) {
+                $otrosMiembros = (int) DB::table('zarandeo_carbon')
+                    ->where('id_grupo_gastos', $idGrupo)
+                    ->where('id', '<>', $id_zarandeo)
+                    ->count();
+                $gastosGrupo = (int) DB::table('gasto_produccion_carbon')
+                    ->where('id_grupo_gastos', $idGrupo)
+                    ->count();
+
+                if ($otrosMiembros === 0 && $gastosGrupo > 0) {
+                    throw new \RuntimeException(
+                        "Este zarandeo es el único del grupo y tiene {$gastosGrupo} gasto(s) registrado(s). Elimina los gastos o elimina el grupo completo."
+                    );
+                }
+            }
+
+            $idAlmacen = (int) $zarandeo->id_almacen;
+            $idTipoCarbon = (int) $zarandeo->id_tipo_carbon;
+            $calidad = $zarandeo->calidad !== null ? (string) $zarandeo->calidad : null;
+            $cantidadExtraida = (float) $zarandeo->cantidad_extraida;
+
+            $variantes = DB::table('variante_zarandeo_carbon')
+                ->where('id_zarandeo_carbon', $id_zarandeo)
+                ->get();
+
+            foreach ($variantes as $v) {
+                self::ajustar_stock_almacen(
+                    $idAlmacen,
+                    (int) $v->id_tipo_variante,
+                    $calidad,
+                    -round((float) $v->cantidad_extraida, 4)
+                );
+            }
+
+            if ($cantidadExtraida > 0) {
+                self::ajustar_stock_almacen(
+                    $idAlmacen,
+                    $idTipoCarbon,
+                    $calidad,
+                    $cantidadExtraida
+                );
+            }
+
+            DB::table('carga_compra_carbon')
+                ->where('id_zarandeo_carbon', $id_zarandeo)
+                ->update(['id_zarandeo_carbon' => null]);
+
+            DB::table('variante_zarandeo_carbon')
+                ->where('id_zarandeo_carbon', $id_zarandeo)
+                ->delete();
+
+            DB::table('zarandeo_carbon')
+                ->where('id', $id_zarandeo)
+                ->delete();
+
+            if (!$ignorarGrupoGastos && $idGrupo !== null) {
+                $quedanMiembros = (int) DB::table('zarandeo_carbon')
+                    ->where('id_grupo_gastos', $idGrupo)
+                    ->count();
+                if ($quedanMiembros === 0) {
+                    DB::table('grupo_gastos')->where('id', $idGrupo)->delete();
+                }
+            }
+        });
+    }
+
+    /**
      * Ajusta el stock de un tipo de carbón en un almacén y calidad (suma o resta).
      */
     public static function ajustar_stock_almacen(
