@@ -564,6 +564,7 @@ class CompraCarbonData
                 ap.medio_pago,
                 ap.numero_operacion,
                 ap.fecha_hora_pago,
+                ap.created_at,
                 ap.codigo_comprobante,
                 ap.observacion
             FROM transaccion_anticipo_proveedor tap
