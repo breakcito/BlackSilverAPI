@@ -25,15 +25,15 @@ class CompraCarbonPagosController
 
         $validator = Validator::make($request->all(), [
             'id_comprobante_compra_carbon' => 'nullable|integer|min:1',
-            // La cuenta de la empresa solo es obligatoria en pagos bancarios; en
-            // Efectivo no es requerida (no sale dinero de ninguna cuenta).
-            'id_cuenta_bancaria_empresa' => 'required_if:medio_pago,Transferencia,Depósito|nullable|integer|min:1',
-            'id_cuenta_bancaria_proveedor' => 'required_if:medio_pago,Transferencia,Depósito|nullable|integer|min:1',
+            // La cuenta de la empresa solo es obligatoria en pagos bancarios con monto > 0;
+            // en Efectivo o pago 100% cubierto por anticipos no se requiere.
+            'id_cuenta_bancaria_empresa' => 'nullable|integer|min:1',
+            'id_cuenta_bancaria_proveedor' => 'nullable|integer|min:1',
             'medio_pago' => 'required|string|in:Transferencia,Depósito,Efectivo',
             'numero_operacion' => 'nullable|string|max:64',
             'fecha_hora_pago' => 'required|string',
             'es_para_detraccion' => 'nullable|boolean',
-            'monto_pagado' => 'required|numeric|min:0.01',
+            'monto_pagado' => 'required|numeric|min:0',
             'observacion' => 'nullable|string|max:500',
             'ids_cargas' => 'nullable|array',
             'ids_cargas.*' => 'integer|min:1',
@@ -43,12 +43,46 @@ class CompraCarbonPagosController
             'evidencias' => 'nullable|array',
             'evidencias.*' => 'file',
         ], [
-            'id_cuenta_bancaria_empresa.required_if' => 'Para transferencias o depósitos la cuenta de origen de la empresa es obligatoria',
-            'id_cuenta_bancaria_proveedor.required_if' => 'Para transferencias o depósitos la cuenta de destino del proveedor es obligatoria',
             'medio_pago.required' => 'El medio de pago es obligatorio',
             'fecha_hora_pago.required' => 'La fecha y hora de pago son obligatorias',
             'monto_pagado.required' => 'El monto pagado es obligatorio',
         ]);
+
+        $validator->after(function ($validator) use ($request) {
+            if ($validator->errors()->isNotEmpty()) {
+                return;
+            }
+
+            $idComprobante = $request->input('id_comprobante_compra_carbon');
+            $montoPagado = (float) $request->input('monto_pagado', 0);
+            $medioPago = (string) $request->input('medio_pago', '');
+
+            if ($idComprobante !== null && (int) $idComprobante > 0) {
+                if ($montoPagado < 0.01) {
+                    $validator->errors()->add('monto_pagado', 'El monto pagado debe ser mayor a 0');
+                }
+            } else {
+                $anticipos = $request->input('anticipos', []);
+                $totalAnticipos = 0.0;
+                if (is_array($anticipos)) {
+                    foreach ($anticipos as $ant) {
+                        $totalAnticipos += (float) ($ant['monto_retirado'] ?? 0);
+                    }
+                }
+                if (($montoPagado + $totalAnticipos) < 0.01) {
+                    $validator->errors()->add('monto_pagado', 'El monto pagado o los anticipos aplicados deben ser mayores a 0');
+                }
+            }
+
+            if ($montoPagado > 0 && in_array($medioPago, ['Transferencia', 'Depósito'], true)) {
+                if (!$request->input('id_cuenta_bancaria_empresa')) {
+                    $validator->errors()->add('id_cuenta_bancaria_empresa', 'Para transferencias o depósitos la cuenta de origen de la empresa es obligatoria');
+                }
+                if (!$request->input('id_cuenta_bancaria_proveedor')) {
+                    $validator->errors()->add('id_cuenta_bancaria_proveedor', 'Para transferencias o depósitos la cuenta de destino del proveedor es obligatoria');
+                }
+            }
+        });
 
         if ($validator->fails()) {
             return response()->json(ApiResponse::error($validator->errors()->first()), 422);

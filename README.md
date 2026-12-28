@@ -59,7 +59,6 @@ SIEMPRE `App\Shared\Responses\ApiResponse::success()` o `::error()`. Helper est�
 5. **DocBlocks** breves, sin `@param` para primitivos (`int`, `string`, etc.). Solo en arrays y objetos.
 6. **Stock en unidad base**: `cantidad_base = cantidad × contenido_por_presentacion`. El stock siempre se mide en unidad base.
 7. **Toda afectación de stock** pasa por `App\Services\LotesProductosService` (transaccional + Kardex). Prohibido tocar stock desde otro lado.
-8. **Kardex inmutable**. No se borra ni se edita. Para errores usar "Ajuste de Stock". Cada movimiento guarda `stock_anterior` y `stock_nuevo`.
 9. **No se usan Foreign Keys**, solo `INDEX` declarados manualmente. Las relaciones se garantizan por aplicación.
 10. **No se usan migrations ni seeders de Laravel**. Las tablas y datos iniciales se crean con SQL plano ejecutado directamente sobre el motor.
 11. **Toda tabla nueva** debe tener `id INT PRIMARY KEY AUTO_INCREMENT`, `INDEX` por cada columna usada en `WHERE`/`JOIN`, `INT` para IDs, `VARCHAR` con largo definido para textos, `DECIMAL` para montos, `DATE`/`DATETIME` para fechas, y campo `estado` (varchar) si requiere borrado lógico en lugar de `DELETE`.
@@ -72,7 +71,6 @@ SIEMPRE `App\Shared\Responses\ApiResponse::success()` o `::error()`. Helper est�
 - **Requerimiento granular**: cada ítem de un requerimiento se aprueba/rechaza/pendiente por separado, con su línea de tiempo de auditoría propia.
 - **Cotización parcial**: solo se aprueban ítems específicos; el resto queda pendiente o rechazado.
 - **Lotes**: insumos críticos entran como Lotes. Stock se rastrea por lote, no por producto.
-- **Kardex**: registro inmutable de movimientos. Cada fila guarda stock anterior y stock nuevo.
 
 ## Comportamiento HTTP
 

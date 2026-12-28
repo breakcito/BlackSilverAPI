@@ -279,14 +279,18 @@ class CompraCarbonPagosData
                         continue;
 
                     $antDb = DB::table('anticipo_proveedor')->where('id', $idAnt)->lockForUpdate()->first();
-                    if ($antDb !== null) {
-                        $saldoAct = (float) $antDb->saldo_actual;
-                        $nuevoSal = max(0.0, round($saldoAct - $montoRet, 2));
-                        DB::table('anticipo_proveedor')->where('id', $idAnt)->update([
-                            'saldo_actual' => $nuevoSal,
-                            'estado' => $nuevoSal <= 0.001 ? 'Sin Saldo' : 'Con Saldo',
-                        ]);
+                    if ($antDb === null) {
+                        throw new \RuntimeException("Anticipo {$idAnt} no encontrado");
                     }
+                    $saldoAct = (float) $antDb->saldo_actual;
+                    if ($saldoAct < $montoRet - 0.01) {
+                        throw new \RuntimeException("Saldo insuficiente en el anticipo {$idAnt}. Saldo disponible: {$saldoAct}");
+                    }
+                    $nuevoSal = max(0.0, round($saldoAct - $montoRet, 2));
+                    DB::table('anticipo_proveedor')->where('id', $idAnt)->update([
+                        'saldo_actual' => $nuevoSal,
+                        'estado' => $nuevoSal <= 0.001 ? 'Sin Saldo' : 'Con Saldo',
+                    ]);
 
                     TransaccionAnticipoProveedor::insert([
                         'id_anticipo_proveedor' => $idAnt,
