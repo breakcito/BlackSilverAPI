@@ -104,6 +104,62 @@ class VentaMineralCatalogoService
     }
 
     /**
+     * Actualiza un transportista de mineral.
+     *
+     * @param array<string, mixed> $payload
+     */
+    public static function actualizar_transportista(int $id_transportista_mineral, array $payload): array
+    {
+        if (VentaMineralCatalogoData::get_transportista($id_transportista_mineral) === null) {
+            return ApiResponse::error('El transportista no existe', 404);
+        }
+
+        $razonSocial = trim((string) ($payload['razon_social'] ?? ''));
+        $ruc = trim((string) ($payload['ruc'] ?? ''));
+
+        $error = self::validar_identidad($razonSocial, $ruc);
+        if ($error !== null) {
+            return ApiResponse::error($error);
+        }
+
+        if (VentaMineralCatalogoData::existe_transportista_excluir($razonSocial, $ruc === '' ? null : $ruc, $id_transportista_mineral)) {
+            return ApiResponse::error('Ya existe un transportista con esos datos', 409);
+        }
+
+        VentaMineralCatalogoData::actualizar_transportista(
+            $id_transportista_mineral,
+            $razonSocial,
+            $ruc === '' ? null : $ruc
+        );
+
+        return ApiResponse::success(
+            VentaMineralCatalogoData::get_transportista($id_transportista_mineral),
+            'Transportista actualizado correctamente'
+        );
+    }
+
+    /**
+     * Elimina un transportista de mineral si no tiene registros asociados.
+     */
+    public static function eliminar_transportista(int $id_transportista_mineral): array
+    {
+        if (VentaMineralCatalogoData::get_transportista($id_transportista_mineral) === null) {
+            return ApiResponse::error('El transportista no existe', 404);
+        }
+
+        if (VentaMineralCatalogoData::transportista_en_uso($id_transportista_mineral)) {
+            return ApiResponse::error('No se puede eliminar: el transportista tiene registros asociados', 409);
+        }
+
+        VentaMineralCatalogoData::eliminar_transportista($id_transportista_mineral);
+
+        return ApiResponse::success(
+            null,
+            'Transportista eliminado correctamente'
+        );
+    }
+
+    /**
      * Lista los laboratorios.
      */
     public static function get_laboratorios(): array

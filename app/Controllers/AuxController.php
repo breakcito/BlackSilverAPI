@@ -651,6 +651,46 @@ class AuxController extends Controller
     }
 
     /**
+     * Actualiza un transportista en el catalogo.
+     */
+    public function actualizar_transportista(Request $request, int $id_transportista): JsonResponse
+    {
+        $validator = Validator::make($request->all(), [
+            'tipo_entidad' => 'required|string|in:Natural,Jurídica',
+            'razon_social' => 'required|string|max:255',
+            'ruc' => 'required|string|size:11',
+            'telefono' => 'nullable|string|max:64',
+        ], [
+            'tipo_entidad.required' => 'Tipo de entidad requerido',
+            'tipo_entidad.in' => 'Tipo de entidad debe ser Natural o Juridica',
+            'razon_social.required' => 'Razon social o nombre requerido',
+            'ruc.required' => 'El RUC es requerido',
+            'ruc.size' => 'El RUC debe tener 11 dígitos',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json(ApiResponse::error($validator->errors()->first()), 422);
+        }
+
+        return response()->json(TransportistasService::actualizar_transportista(
+            id_transportista: $id_transportista,
+            tipo_entidad: $request->input('tipo_entidad'),
+            razon_social: $request->input('razon_social'),
+            ruc: $request->input('ruc'),
+            dni: null,
+            telefono: $request->input('telefono') ?: null,
+        ));
+    }
+
+    /**
+     * Elimina logicamente un transportista del catalogo.
+     */
+    public function eliminar_transportista(int $id_transportista): JsonResponse
+    {
+        return response()->json(TransportistasService::eliminar_transportista($id_transportista));
+    }
+
+    /**
      * Cuentas bancarias de transportista (modulo Compra de Carbon).
      * Acepta id_transportista simple o array.
      */

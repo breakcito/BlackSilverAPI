@@ -76,6 +76,38 @@ class VentaMineralCatalogoController extends Controller
     }
 
     /**
+     * Actualizar un transportista de mineral.
+     */
+    public function actualizar_transportista(Request $request, int $id_transportista_mineral): JsonResponse
+    {
+        $validator = Validator::make($request->all(), [
+            'razon_social' => 'required|string|max:500',
+            'ruc'          => 'nullable|string|max:20',
+        ], [
+            'razon_social.required' => 'La razon social es obligatoria',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json(ApiResponse::error($validator->errors()->first()), 400);
+        }
+
+        $result = VentaMineralCatalogoService::actualizar_transportista($id_transportista_mineral, [
+            'razon_social' => (string) $request->input('razon_social'),
+            'ruc'          => $request->input('ruc'),
+        ]);
+
+        return response()->json($result);
+    }
+
+    /**
+     * Eliminar un transportista de mineral.
+     */
+    public function eliminar_transportista(int $id_transportista_mineral): JsonResponse
+    {
+        return response()->json(VentaMineralCatalogoService::eliminar_transportista($id_transportista_mineral));
+    }
+
+    /**
      * Listar los laboratorios.
      */
     public function get_laboratorios(): JsonResponse

@@ -94,6 +94,8 @@ Route::middleware('auth.jwt.custom')->group(function () {
             Route::post('/catalogos/molinos', 'registrar_molino');
             Route::get('/catalogos/transportistas', 'get_transportistas');
             Route::post('/catalogos/transportistas', 'registrar_transportista');
+            Route::put('/catalogos/transportistas/{id_transportista_mineral}', 'actualizar_transportista');
+            Route::delete('/catalogos/transportistas/{id_transportista_mineral}', 'eliminar_transportista');
             Route::get('/catalogos/laboratorios', 'get_laboratorios');
             Route::post('/catalogos/laboratorios', 'registrar_laboratorio');
         });

@@ -87,6 +87,22 @@ class VentaMineralCatalogoData
     }
 
     /**
+     * Indica si ya existe otro transportista con esos datos.
+     */
+    public static function existe_transportista_excluir(string $razon_social, ?string $ruc, int $excluir_id): bool
+    {
+        $query = DB::table('transportista_mineral')
+            ->where('id', '!=', $excluir_id)
+            ->where('razon_social', $razon_social);
+
+        if ($ruc !== null && $ruc !== '') {
+            $query->where('ruc', $ruc);
+        }
+
+        return $query->exists();
+    }
+
+    /**
      * Registra un transportista de mineral.
      */
     public static function registrar_transportista(string $razon_social, ?string $ruc): int
@@ -95,6 +111,47 @@ class VentaMineralCatalogoData
             'razon_social' => $razon_social,
             'ruc' => $ruc,
         ]);
+    }
+
+    /**
+     * Actualiza un transportista de mineral.
+     */
+    public static function actualizar_transportista(int $id_transportista_mineral, string $razon_social, ?string $ruc): bool
+    {
+        return (bool) DB::table('transportista_mineral')
+            ->where('id', $id_transportista_mineral)
+            ->update([
+                'razon_social' => $razon_social,
+                'ruc' => $ruc,
+            ]);
+    }
+
+    /**
+     * Indica si el transportista de mineral tiene fletes o comprobantes asociados.
+     */
+    public static function transportista_en_uso(int $id_transportista_mineral): bool
+    {
+        $enFletes = DB::table('flete_despacho')
+            ->where('id_transportista_mineral', $id_transportista_mineral)
+            ->exists();
+
+        if ($enFletes) {
+            return true;
+        }
+
+        return DB::table('comprobante_flete_despacho')
+            ->where('id_transportista_mineral', $id_transportista_mineral)
+            ->exists();
+    }
+
+    /**
+     * Elimina un transportista de mineral.
+     */
+    public static function eliminar_transportista(int $id_transportista_mineral): bool
+    {
+        return (bool) DB::table('transportista_mineral')
+            ->where('id', $id_transportista_mineral)
+            ->delete();
     }
 
     /**

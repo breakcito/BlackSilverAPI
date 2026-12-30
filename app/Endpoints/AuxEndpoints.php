@@ -74,6 +74,8 @@ Route::middleware('auth.jwt.custom')->group(function () {
             // transportistas (catalogo modulo Compra de Carbon)
             Route::get('/transportistas', 'get_transportistas');
             Route::post('/transportistas', 'crear_transportista');
+            Route::put('/transportistas/{id_transportista}', 'actualizar_transportista');
+            Route::delete('/transportistas/{id_transportista}', 'eliminar_transportista');
 
             // cuentas bancarias de transportista (catalogo modulo Compra de Carbon)
             Route::get('/cuentas-transportista', 'get_cuentas_transportista');
