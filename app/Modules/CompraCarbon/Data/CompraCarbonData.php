@@ -249,7 +249,21 @@ class CompraCarbonData
                     SELECT COALESCE(SUM(c.flete_neto_a_pagar), 0)
                     FROM carga_compra_carbon c
                     WHERE c.id_compra_carbon = cc.id AND c.estado <> "Anulado"
-                ) AS total_real_flete_neto
+                ) AS total_real_flete_neto,
+                (
+                    SELECT COALESCE(SUM(ap.saldo_inicial), 0)
+                    FROM anticipo_proveedor ap
+                    WHERE ap.id_proveedor = cc.id_proveedor
+                      AND ap.esta_anulado = 0
+                      AND (
+                          ap.estado = "Con Saldo"
+                          OR ap.id IN (
+                              SELECT tap.id_anticipo_proveedor
+                              FROM transaccion_anticipo_proveedor tap
+                              WHERE tap.id_compra_carbon = cc.id
+                          )
+                      )
+                ) AS total_anticipos_proveedor
             FROM compra_carbon cc
             INNER JOIN empresa e ON e.id = cc.id_empresa
             INNER JOIN proveedor p ON p.id = cc.id_proveedor
@@ -561,6 +575,7 @@ class CompraCarbonData
                 tap.id_comprobante_compra_carbon,
                 tap.id_pago_compra_carbon,
                 tap.monto_retirado,
+                ap.saldo_inicial,
                 ap.medio_pago,
                 ap.numero_operacion,
                 ap.fecha_hora_pago,
@@ -1195,6 +1210,7 @@ class CompraCarbonData
                 tap.id AS id_transaccion,
                 tap.id_anticipo_proveedor,
                 tap.monto_retirado,
+                ap.saldo_inicial,
                 ap.medio_pago,
                 ap.numero_operacion,
                 ap.fecha_hora_pago,
@@ -1283,6 +1299,7 @@ class CompraCarbonData
                 tap.id AS id_transaccion,
                 tap.id_anticipo_proveedor,
                 tap.monto_retirado,
+                ap.saldo_inicial,
                 ap.medio_pago,
                 ap.numero_operacion,
                 ap.fecha_hora_pago,
